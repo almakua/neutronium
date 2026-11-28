@@ -639,6 +639,12 @@ impl Item for HistoryView {
     fn working_dir(&self, _: &App) -> Option<PathBuf> {
         Some(self.workdir.clone())
     }
+
+    fn saved(&self, _: &App) -> Option<workspace::SavedItem> {
+        Some(workspace::SavedItem::History {
+            file: self.options.path.clone(),
+        })
+    }
 }
 
 impl Focusable for HistoryView {

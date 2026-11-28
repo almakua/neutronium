@@ -37,6 +37,8 @@ pub struct LspConfig {
 #[serde(default)]
 pub struct Config {
     pub theme: String,
+    // interface font, the system font when unset
+    pub ui_font_family: Option<String>,
     pub font_family: String,
     pub font_size: f32,
     pub soft_wrap: bool,
@@ -44,6 +46,10 @@ pub struct Config {
     pub terminal_font_family: Option<String>,
     pub terminal_font_size: Option<f32>,
     pub terminal_scrollback: usize,
+    // shell for new terminals, $SHELL when unset
+    pub terminal_shell: Option<String>,
+    // bring back panes, tabs and cursors of a folder when it is opened again
+    pub restore_session: bool,
     // reveal the focused editor's file in the sidebar
     pub follow_active_file: bool,
     // fetch every 10 minutes while the window is active
@@ -60,12 +66,15 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: crate::DEFAULT_THEME.into(),
+            ui_font_family: None,
             font_family: "Menlo".into(),
             font_size: 13.0,
             soft_wrap: false,
             terminal_font_family: None,
             terminal_font_size: None,
             terminal_scrollback: 10_000,
+            terminal_shell: None,
+            restore_session: true,
             follow_active_file: true,
             git_auto_fetch: true,
             sidebar_position: SidebarPosition::Left,
@@ -101,6 +110,23 @@ impl Config {
 
     pub fn parse(text: &str) -> Self {
         toml::from_str(text).unwrap_or_default()
+    }
+
+    // like `parse` but says what is wrong, for reloads that keep the previous config
+    pub fn parse_strict(text: &str) -> Result<Self, String> {
+        toml::from_str(text).map_err(|err| describe(text, &err))
+    }
+}
+
+// a toml error as `line 3: message`
+pub(crate) fn describe(text: &str, err: &toml::de::Error) -> String {
+    let message = err.message().lines().next().unwrap_or_default();
+    match err.span() {
+        Some(span) => {
+            let line = text[..span.start.min(text.len())].matches('\n').count() + 1;
+            format!("line {line}: {message}")
+        }
+        None => message.to_string(),
     }
 }
 
@@ -160,6 +186,23 @@ mod tests {
         assert!(rust.settings.is_some());
         assert_eq!(config.lsp["python"].enabled, Some(false));
         assert!(Config::default().inlay_hints);
+    }
+
+    #[test]
+    fn strict_parse_reports_the_line() {
+        assert!(Config::parse_strict("font_size = 12.0").is_ok());
+        let err = Config::parse_strict("theme = \"x\"\nfont_size = \"big\"\n").unwrap_err();
+        assert!(err.starts_with("line 2:"), "{err}");
+        assert!(Config::parse_strict("not [valid").is_err());
+    }
+
+    #[test]
+    fn new_settings_have_defaults() {
+        let config = Config::default();
+        assert!(config.restore_session);
+        assert_eq!(config.ui_font_family, None);
+        assert_eq!(config.terminal_shell, None);
+        assert!(!Config::parse("restore_session = false").restore_session);
     }
 
     #[test]

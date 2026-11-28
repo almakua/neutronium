@@ -39,6 +39,6 @@ pub use intel::{
     NextDiagnostic, PickerItem, PickerSource, PickerSpec, PrevDiagnostic, RenameSymbol,
     ServerState, ServerStatus, Severity, ShowDiagnostics, ShowHover, Target, ToggleInlayHints,
     TriggerCompletion, WorkspaceSymbols, init_store as init_lsp, popup_actions_namespace,
-    severity_by_path, workspace_symbols,
+    severity_by_path, workspace_symbols, config_changed as lsp_config_changed,
 };
 pub use text::Text;

@@ -15,6 +15,7 @@ const HIDDEN: &[&str] = &[
     "lsp_popup",
     "menu",
     "zed",
+    "keymap",
 ];
 
 pub enum PaletteEvent {
@@ -161,7 +162,7 @@ impl Palette {
                     cx.emit(PaletteEvent::Run(command.name));
                 }
             }
-            ModalEvent::Chip => {}
+            ModalEvent::Chip | ModalEvent::Selected(_) => {}
             ModalEvent::Dismiss => cx.emit(PaletteEvent::Dismiss),
         }
     }

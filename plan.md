@@ -62,8 +62,9 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 6 done: `nucleo-matcher` instead of `nucleo`, ctrl+g only in editor context, replaced open buffers stay dirty until saved
 - Phase 6.1 done: startup shows one empty pane with hints, explorer preview keeps focus in the tree, split/terminal fill the only empty pane, new tabs open after the active tab, cmd+\ on history opens an empty editor
 - Phase 7 done: cmd+click goes to definition only when a server serves the file (alt+click always adds a cursor), inlay hints off with soft wrap, back/forward only for LSP jumps, multi cursor completion inserts plain text on extra cursors
+- Phase 8 done: default keymap is a snapshot of registered bindings (no single table), keymap entries accept only actions without data, settings dropdowns expand inline, startup 115 to 140ms release
 
-## Phase 8: Polish (current)
+## Phase 8: Polish
 
 1. **Keymap**: `~/.config/neutronium/keymap.toml` with entries `{ key = "cmd-shift-k", action = "editor::DeleteLine", context = "Editor" }` and `action = ""` to unbind; merged over the built in defaults (keep defaults in one table in code so README, palette and keymap share it). Invalid entries produce a notice with the line, never a crash. Command palette shows the effective bindings. Command "Open keymap file" creates the file with a commented example
 2. **Hot reload**: watch `config.toml`, `keymap.toml` and `themes/` with `notify`; on change reparse and apply live (theme colors, fonts, sizes, soft wrap, sidebar position, inlay hints, LSP settings via `workspace/didChangeConfiguration`, keymap rebinding). Parse errors keep the previous config and show a notice

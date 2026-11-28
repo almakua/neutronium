@@ -199,9 +199,11 @@ impl Terminal {
             .filter(|p| p.is_dir())
             .unwrap_or_else(|| PathBuf::from(&home));
 
-        let shell_path = std::env::var("SHELL")
-            .ok()
+        let shell_path = config
+            .terminal_shell
+            .clone()
             .filter(|s| !s.is_empty())
+            .or_else(|| std::env::var("SHELL").ok().filter(|s| !s.is_empty()))
             .unwrap_or_else(|| "/bin/zsh".into());
         let integration =
             shell::integration_dir().filter(|dir| shell::install_scripts(dir).is_ok());
@@ -1083,6 +1085,12 @@ impl Item for Terminal {
 
     fn working_dir(&self, _: &App) -> Option<PathBuf> {
         Some(self.cwd.clone())
+    }
+
+    fn saved(&self, _: &App) -> Option<workspace::SavedItem> {
+        Some(workspace::SavedItem::Terminal {
+            cwd: self.cwd.clone(),
+        })
     }
 
     // dropped files become quoted paths typed at the prompt

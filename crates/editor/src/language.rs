@@ -18,6 +18,7 @@ pub enum Slot {
     Punctuation,
     Attribute,
     Tag,
+    Parameter,
 }
 
 impl Slot {
@@ -29,6 +30,7 @@ impl Slot {
             "text.reference" => Slot::Constant,
             "string.escape" | "escape" => Slot::Operator,
             "function.macro" => Slot::Function,
+            "variable.parameter" => Slot::Parameter,
             _ => match name.split('.').next()? {
                 "keyword" | "conditional" | "repeat" | "include" | "exception" => Slot::Keyword,
                 "function" | "method" => Slot::Function,
@@ -37,7 +39,8 @@ impl Slot {
                 "number" | "float" => Slot::Number,
                 "comment" => Slot::Comment,
                 "constant" | "boolean" | "label" => Slot::Constant,
-                "variable" | "parameter" => Slot::Variable,
+                "variable" => Slot::Variable,
+                "parameter" => Slot::Parameter,
                 "property" | "field" => Slot::Property,
                 "operator" => Slot::Operator,
                 "punctuation" | "delimiter" => Slot::Punctuation,
@@ -256,6 +259,8 @@ mod tests {
         assert_eq!(Slot::from_capture("keyword.control"), Some(Slot::Keyword));
         assert_eq!(Slot::from_capture("function.macro"), Some(Slot::Function));
         assert_eq!(Slot::from_capture("text.title"), Some(Slot::Keyword));
+        assert_eq!(Slot::from_capture("variable.parameter"), Some(Slot::Parameter));
+        assert_eq!(Slot::from_capture("variable.builtin"), Some(Slot::Variable));
         assert_eq!(Slot::from_capture("spell"), None);
     }
 }

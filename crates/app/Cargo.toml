@@ -21,6 +21,9 @@ git_ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 search_ui.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+notify.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

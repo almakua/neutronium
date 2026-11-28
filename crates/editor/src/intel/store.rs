@@ -296,6 +296,30 @@ impl LspStore {
         cx.emit(LspEvent::StatusChanged);
     }
 
+    // a reloaded config: running servers get changed `settings`, the rest applies on next start
+    pub fn config_changed(&mut self, cx: &mut Context<Self>) {
+        let mut refresh = false;
+        for (key, server) in self.servers.iter_mut() {
+            let new = override_for(key.0, cx);
+            if server.over == new {
+                continue;
+            }
+            let settings = |o: &Option<Override>| o.as_ref().and_then(|o| o.settings.clone());
+            let changed = settings(&server.over) != settings(&new);
+            server.over = new;
+            if let (true, true, Some(client)) =
+                (changed, server.state == ServerState::Ready, &server.client)
+            {
+                let settings = settings(&server.over).unwrap_or_else(|| json!({}));
+                client.notify_raw("workspace/didChangeConfiguration", json!({ "settings": settings }));
+                refresh = true;
+            }
+        }
+        if refresh {
+            cx.emit(LspEvent::InlayRefresh);
+        }
+    }
+
     fn notice(&mut self, text: String, error: bool, cx: &mut Context<Self>) {
         cx.emit(LspEvent::Notice { text, error });
     }

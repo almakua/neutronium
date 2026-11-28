@@ -74,6 +74,8 @@ pub struct Editor {
     pub(crate) mini: Option<SharedString>,
     pub(crate) conflicts: Option<(u64, Vec<crate::conflicts::Conflict>)>,
     pub(crate) lsp: crate::intel::LspView,
+    // the config last applied, to see what a reload changed
+    config_seen: Config,
 }
 
 impl Editor {
@@ -115,7 +117,7 @@ impl Editor {
             gutter_w: px(48.),
             line_height: px(20.),
             max_line_w: px(0.),
-            font_family: config.font_family.into(),
+            font_family: config.font_family.clone().into(),
             font_size: px(config.font_size),
             reveal: false,
             center_reveal: false,
@@ -137,7 +139,10 @@ impl Editor {
             mini: None,
             conflicts: None,
             lsp: crate::intel::LspView::new(config.inlay_hints),
+            config_seen: config,
         };
+        let observer = cx.observe_global::<Config>(Self::on_config_changed);
+        this.subscriptions.push(observer);
         this.load_git(cx);
         this
     }
@@ -586,6 +591,47 @@ impl Editor {
         self.edit_with(cx, |text, sels| toggle_comment(text, sels, style));
     }
 
+    // applies what a config reload changed, leaving per editor toggles alone otherwise
+    fn on_config_changed(&mut self, cx: &mut Context<Self>) {
+        let new = cx.try_global::<Config>().cloned().unwrap_or_default();
+        let old = std::mem::replace(&mut self.config_seen, new.clone());
+        if old.font_family != new.font_family {
+            self.font_family = new.font_family.clone().into();
+        }
+        if old.font_size != new.font_size {
+            self.font_size = px(new.font_size);
+        }
+        if self.mini.is_none() {
+            if old.soft_wrap != new.soft_wrap && self.soft_wrap != new.soft_wrap {
+                self.toggle_soft_wrap(cx);
+            }
+            if old.inlay_hints != new.inlay_hints && self.lsp.inlay_on != new.inlay_hints {
+                self.toggle_inlay_hints(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    // 1 based line and column of the cursor and the first visible row, for session restore
+    pub fn view_state(&self, cx: &App) -> (usize, usize, usize) {
+        let (line, col) = self
+            .buffer
+            .read(cx)
+            .text()
+            .point(self.selections.primary().head);
+        let offset = self.scroll.0.borrow().base_handle.offset().y;
+        let top = (-offset / self.line_height).max(0.) as usize;
+        (line + 1, col + 1, top)
+    }
+
+    // puts the cursor back and scrolls to `top` without moving the view to the cursor
+    pub fn restore_view(&mut self, line: usize, col: usize, top: usize, cx: &mut Context<Self>) {
+        self.go_to(line, col, cx);
+        self.reveal = false;
+        self.center_reveal = false;
+        self.scroll.scroll_to_item(top, gpui::ScrollStrategy::Top);
+    }
+
     pub(crate) fn toggle_soft_wrap(&mut self, cx: &mut Context<Self>) {
         self.soft_wrap = !self.soft_wrap;
         self.scroll_x = px(0.);
@@ -811,6 +857,13 @@ impl Item for Editor {
         self.save_task(cx)
     }
 
+    // untitled buffers are not restored
+    fn saved(&self, cx: &App) -> Option<workspace::SavedItem> {
+        let path = self.buffer.read(cx).path()?.to_path_buf();
+        let (line, col, top) = self.view_state(cx);
+        Some(workspace::SavedItem::Editor { path, line, col, top })
+    }
+
     // a file backed editor can be viewed twice, an untitled one stays alone
     fn duplicate(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Self>> {
         self.buffer.read(cx).path()?;
@@ -977,5 +1030,66 @@ impl EntityInputHandler for Editor {
         let text = self.text(cx);
         let offset = self.offset_at(position, &text);
         Some(text.offset_to_utf16(offset))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn a_config_reload_updates_open_editors_but_keeps_their_own_toggles(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(theme::Theme::dark());
+            cx.set_global(Config::default());
+        });
+        let editor = cx.update(Editor::empty);
+        let other = cx.update(Editor::empty);
+        // alt+z in one editor, then the config changes the font and leaves soft wrap alone
+        editor.update(cx, |e, cx| e.toggle_soft_wrap(cx));
+        cx.update(|cx| {
+            cx.set_global(Config {
+                font_size: 18.0,
+                font_family: "Monaco".into(),
+                ..Config::default()
+            })
+        });
+        editor.read_with(cx, |e, _| {
+            assert_eq!(e.font_size, px(18.));
+            assert_eq!(e.font_family.as_ref(), "Monaco");
+            assert!(e.soft_wrap);
+        });
+        // turning soft wrap on in the config reaches editors that had it off, hints follow too
+        cx.update(|cx| {
+            cx.set_global(Config {
+                font_size: 18.0,
+                font_family: "Monaco".into(),
+                soft_wrap: true,
+                inlay_hints: false,
+                ..Config::default()
+            })
+        });
+        other.read_with(cx, |e, _| {
+            assert!(e.soft_wrap);
+            assert!(!e.lsp.inlay_on);
+        });
+        // and off again
+        cx.update(|cx| cx.set_global(Config::default()));
+        other.read_with(cx, |e, _| assert!(!e.soft_wrap && e.lsp.inlay_on));
+    }
+
+    #[gpui::test]
+    fn view_state_round_trips(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(theme::Theme::dark());
+            cx.set_global(Config::default());
+        });
+        let editor = cx.update(Editor::empty);
+        editor.update(cx, |e, cx| {
+            e.set_content("one\ntwo\nthree\n", cx);
+            e.restore_view(2, 3, 0, cx);
+        });
+        assert_eq!(editor.read_with(cx, |e, cx| e.view_state(cx)), (2, 3, 0));
     }
 }

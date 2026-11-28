@@ -10,10 +10,11 @@ Needs the Rust stable toolchain (`rustup`) and the Xcode Command Line Tools. Sha
 cargo run -p app -- crates/editor/src/lib.rs
 ```
 
-The argument can be a file or a folder. Config is read from `~/.config/neutronium/config.toml`:
+The argument can be a file or a folder. Config is read from `~/.config/neutronium/config.toml`, every key is optional and the Settings view (cmd+,) edits the same file without touching your comments:
 
 ```toml
-theme = "catppuccin-mocha"   # or "dark", "light", or a file in ~/.config/neutronium/themes
+theme = "catppuccin-mocha"       # see Themes
+ui_font_family = "SF Pro Text"   # optional, defaults to the system font
 sidebar_position = "left"        # or "right", cmd+alt+b overrides it and is remembered
 font_family = "Menlo"
 font_size = 13.0
@@ -21,13 +22,14 @@ soft_wrap = false
 terminal_font_family = "Menlo"   # optional, defaults to font_family
 terminal_font_size = 13.0        # optional, defaults to font_size
 terminal_scrollback = 10000
+terminal_shell = "/bin/zsh"      # optional, defaults to $SHELL
 follow_active_file = true        # reveal the focused file in the sidebar
 inlay_hints = true               # inline type and parameter hints from language servers
+git_auto_fetch = true
+restore_session = true           # see Sessions
 ```
 
 Window state (last root, sidebar width, visibility and side, hide ignored, recent files and commands) lives in `~/Library/Application Support/neutronium/state.json`.
-
-Themes: `theme = "catppuccin-mocha"` (the default), `"dark"` or `"light"`, or the name of `~/.config/neutronium/themes/<name>.toml` (optional `base`, any color of the theme by field name including `ansi_black` to `ansi_bright_white` and `git_modified`, `git_added`, `git_deleted`, `git_conflict`, plus a `[syntax]` table)
 
 ## Keys
 
@@ -47,6 +49,8 @@ Themes: `theme = "catppuccin-mocha"` (the default), `"dark"` or `"light"`, or th
 | cmd+p | fuzzy file finder |
 | cmd+shift+f | find in files (prefilled with the selection) |
 | cmd+shift+p | command palette |
+| cmd+, | settings |
+| cmd+k cmd+t | theme picker with live preview |
 | ctrl+g | go to line in the focused editor |
 | cmd+shift+e | focus the sidebar and reveal the active file |
 | cmd+shift+g | open the Git panel and focus the commit message |
@@ -119,6 +123,53 @@ All pickers share one floating panel: type to filter, up and down (or ctrl+n and
 - Find in files (cmd+shift+f, Search tab of the sidebar): case, whole word and regex toggles (cmd+alt+c, w, r), include and exclude globs separated by commas (`*.rs, src`), results stream in grouped by file and are capped at 10000 matches. Click or enter on a match opens it selected, left and right collapse a file, tab cycles the inputs. The chevron opens the replace row: matches show the old text struck and the new one next to it, regex capture groups work (`$1`, `${name}`), the buttons replace in one file or everywhere after a confirm. Open files are edited in their buffer (undo works, save to keep), the others are written to disk
 - Command palette (cmd+shift+p): every registered action with its key binding, recent commands first, runs on the element that had the focus
 - Go to line (ctrl+g in an editor): `line` or `line:col`, centers the cursor
+
+## Hot reload
+
+`config.toml`, `keymap.toml` and everything in `themes/` are watched: saving a file applies it right away (theme colors, fonts and sizes, soft wrap, sidebar side, inlay hints, key bindings, and language server `settings` through `workspace/didChangeConfiguration`). A file with a mistake keeps the previous state and a notice above the status bar names the line, it goes away once the file is fixed. Terminal scrollback and shell apply to new terminals, a changed server `command` applies on the next server start.
+
+## Themes
+
+Built in: `catppuccin-mocha` (the default), `catppuccin-macchiato`, `catppuccin-frappe`, `catppuccin-latte` (light, official palettes), `dark` and `light`. `cmd+k cmd+t` opens the theme picker: moving the selection previews the theme live, enter saves the choice as the `theme` key of `config.toml`, esc brings the old one back.
+
+A custom theme is `~/.config/neutronium/themes/<name>.toml` with an optional `base` (any built in name) and any color of the theme by field name, `ansi_black` to `ansi_bright_white`, `git_modified`, `git_added`, `git_deleted`, `git_conflict`, `diag_*`, `popover_*` and a `[syntax]` table (`keyword`, `string`, `comment`, `function`, `type`, `number`, `constant`, `variable`, `parameter`, `property`, `operator`, `punctuation`, `attribute`, `tag`, plus `italic_comments = true`). Colors are `#rrggbb` or `#rrggbbaa`.
+
+```toml
+base = "catppuccin-mocha"
+bg = "#11111b"
+[syntax]
+keyword = "#f5c2e7"
+italic_comments = false
+```
+
+## Key bindings
+
+The command palette (cmd+shift+p) lists every action with the binding that is active. "Open Keymap File" creates `~/.config/neutronium/keymap.toml` with a commented example. Entries are merged over the defaults:
+
+```toml
+[[bindings]]
+key = "cmd-shift-d"
+action = "editor::ToggleSoftWrap"   # names are the ones the palette shows without spaces
+context = "Editor"                  # optional
+
+[[bindings]]
+key = "cmd-b"
+action = ""                         # removes the default bindings of this key
+```
+
+A binding replaces the default one with the same keys and context, an empty `action` removes it (any context when none is given). Bad entries (unknown action, bad key or context) are skipped and reported with their line, the rest still applies.
+
+## Settings
+
+`cmd+,` (or "Open Settings") opens a Settings tab with Appearance (theme, interface, editor and terminal fonts, sizes), Editor (soft wrap, inlay hints, follow active file, format on save per language), Terminal (scrollback, shell), Git (auto fetch), Layout (sidebar side) and General (restore session). Controls write `config.toml` in place with comments kept and apply immediately. "Open config.toml" is there for everything else.
+
+## Sessions
+
+For every root folder the window layout is saved to `~/Library/Application Support/neutronium/sessions/<hash of the folder>.json` a second after changes and on quit: split tree with ratios, tabs of each pane (editor with cursor and scroll position, preview tab, terminal with its folder, diff and history views), the active pane and tab and the sidebar state. Opening the folder again restores it, terminals start a fresh shell, files that are gone are skipped, untitled buffers are not restored and the quit prompt still protects unsaved ones. `restore_session = false` turns it off.
+
+## Packaging
+
+`scripts/make-app.sh` builds the release binaries and assembles `dist/Neutronium.app` (`neutronium` and `neu` in `Contents/MacOS`, icon from `packaging/icon.svg`, `packaging/Info.plist` with text document types for "Open With"), signs it ad hoc and makes `dist/Neutronium.dmg` with the app and an Applications link. Move the app to `/Applications`, then `neu --install` inside the bundle links its `neu` into `/usr/local/bin` (or `~/.local/bin`). The release profile uses thin LTO and `panic = "abort"`.
 
 ## Language servers
 

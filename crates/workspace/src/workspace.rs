@@ -187,7 +187,7 @@ impl Workspace {
             .clone()
     }
 
-    fn make_item(
+    pub(crate) fn make_item(
         &self,
         handle: Box<dyn ItemHandle>,
         window: &mut Window,
@@ -209,7 +209,7 @@ impl Workspace {
     }
 
     // shows the tab, `focus` also moves the keyboard focus into it
-    fn show_tab(
+    pub(crate) fn show_tab(
         &mut self,
         pane: PaneId,
         ix: usize,

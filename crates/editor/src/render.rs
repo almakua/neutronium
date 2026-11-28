@@ -38,6 +38,7 @@ pub(crate) fn slot_color(colors: &SyntaxColors, slot: Slot) -> Hsla {
         Slot::Punctuation => colors.punctuation,
         Slot::Attribute => colors.attribute,
         Slot::Tag => colors.tag,
+        Slot::Parameter => colors.parameter,
     }
 }
 
@@ -60,6 +61,8 @@ fn layout_text(
     let mut open: Option<(usize, Slot)> = None;
     let style = |slot| HighlightStyle {
         color: Some(slot_color(colors, slot)),
+        font_style: (slot == Slot::Comment && colors.italic_comments)
+            .then_some(gpui::FontStyle::Italic),
         ..Default::default()
     };
     for &c in &chars[seg] {

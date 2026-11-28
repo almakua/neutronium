@@ -1,5 +1,6 @@
 mod item;
 mod layout;
+mod session;
 mod split_tree;
 mod tab_bar;
 mod workspace;
@@ -9,6 +10,7 @@ mod tests;
 
 pub use item::{DiskState, Item, ItemHandle};
 pub use layout::{DropZone, Layout, PaneState};
+pub use session::{SavedItem, SavedLayout, SavedNode, SavedPane};
 pub use split_tree::{Axis, Direction, PaneId, Side, SplitPath, SplitTree};
 pub use workspace::{
     ActivateTab, CloseTab, FocusPaneDown, FocusPaneLeft, FocusPaneRight, FocusPaneUp, ItemFactory,

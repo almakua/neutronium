@@ -113,11 +113,14 @@ dependencies = [
  "git_ui",
  "gpui",
  "ipc",
+ "notify",
  "search_ui",
  "serde",
  "serde_json",
  "terminal",
  "theme",
+ "toml 0.8.23",
+ "toml_edit 0.22.27",
  "workspace",
 ]
 
@@ -5872,6 +5875,7 @@ dependencies = [
  "gpui",
  "serde",
  "toml 0.8.23",
+ "toml_edit 0.22.27",
 ]
 
 [[package]]
@@ -7461,6 +7465,8 @@ name = "workspace"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "serde",
+ "serde_json",
  "theme",
 ]
 

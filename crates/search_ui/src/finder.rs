@@ -213,6 +213,7 @@ impl Finder {
                     .update(cx, |m, cx| m.set_chip(Some(("ignored", on)), cx));
                 self.refresh(cx);
             }
+            ModalEvent::Selected(_) => {}
             ModalEvent::Dismiss => cx.emit(FinderEvent::Dismiss),
         }
     }

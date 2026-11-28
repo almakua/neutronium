@@ -5,7 +5,7 @@ use gpui::{
     Subscription, Task, Window,
 };
 
-use crate::Workspace;
+use crate::{SavedItem, Workspace};
 
 // how an item's file relates to what is on disk
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -111,6 +111,11 @@ pub trait Item: Render + Focusable + Sized {
     fn duplicate(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<Entity<Self>> {
         None
     }
+
+    // what a session needs to bring the item back, none for items that are not restored
+    fn saved(&self, _cx: &App) -> Option<SavedItem> {
+        None
+    }
 }
 
 // object safe view of an item, implemented for every `Entity<impl Item>`
@@ -134,6 +139,7 @@ pub trait ItemHandle {
     fn drop_paths(&self, paths: &[PathBuf], window: &mut Window, cx: &mut App) -> bool;
     fn save(&self, window: &mut Window, cx: &mut App) -> Task<bool>;
     fn duplicate(&self, window: &mut Window, cx: &mut App) -> Option<Box<dyn ItemHandle>>;
+    fn saved(&self, cx: &App) -> Option<SavedItem>;
     fn boxed_clone(&self) -> Box<dyn ItemHandle>;
     fn to_any(&self) -> AnyView;
     fn focus_handle(&self, cx: &App) -> FocusHandle;
@@ -218,6 +224,10 @@ impl<T: Item + 'static> ItemHandle for Entity<T> {
     fn duplicate(&self, window: &mut Window, cx: &mut App) -> Option<Box<dyn ItemHandle>> {
         let copy = self.update(cx, |this, cx| this.duplicate(window, cx))?;
         Some(Box::new(copy))
+    }
+
+    fn saved(&self, cx: &App) -> Option<SavedItem> {
+        self.read(cx).saved(cx)
     }
 
     fn boxed_clone(&self) -> Box<dyn ItemHandle> {

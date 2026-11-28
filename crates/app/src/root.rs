@@ -3,6 +3,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::mpsc::Sender,
+    time::Duration,
 };
 
 use editor::{
@@ -12,28 +13,34 @@ use editor::{
 use files::{FilesEvent, FilesPanel};
 use git::DiffMode;
 use git_ui::{
-    BranchPicker, DiffView, GitEvent, GitModel, GitPanel, GitPanelEvent, HistoryEvent,
-    HistoryView, PickerEvent,
+    BranchPicker, DiffView, GitEvent, GitModel, GitPanel, GitPanelEvent, HistoryEvent, HistoryView,
+    PickerEvent,
 };
 use gpui::{
-    AnimationExt, AnyView, Context, Entity, FocusHandle, Focusable, InteractiveElement, Hsla, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, PathPromptOptions, Pixels, Render, StatefulInteractiveElement,
-    Styled, Subscription, Window, WindowControlArea, div, prelude::*, px,
+    AnimationExt, AnyView, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement,
+    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions,
+    Pixels, Render, StatefulInteractiveElement, Styled, Subscription, Window, WindowControlArea,
+    div, prelude::*, px,
 };
 use ipc::{Mode, PathSpec, Request, Response};
 use search_ui::{
     FileIndexModel, Finder, FinderEvent, GoToLine, GotoEvent, ListPicker, ListPickerEvent, Palette,
-    PaletteEvent, SearchEvent, SearchPanel,
+    PaletteEvent, SearchEvent, SearchPanel, ThemePicker, ThemePickerEvent,
 };
 use terminal::{OpenPath, Terminal};
 use theme::{Config, SidebarPosition, Theme};
+use workspace::SavedItem;
 use workspace::{
     Axis, DropZone, ItemFactory, ItemHandle, Open, PaneId, PathTints, Workspace, WorkspaceEvent,
 };
 
 use crate::{
-    CommandPalette, FileHistory, FindFiles, FindInFiles, FocusFiles, FocusGit, GoToLine as GoToLineAction, IpcMessage, NewTerminal, NewTerminalTab, OpenFile,
-    OpenFolder, Quit, ShowHistory, ToggleSidebar, ToggleSidebarPosition,
+    CommandPalette, FileHistory, FindFiles, FindInFiles, FocusFiles, FocusGit,
+    GoToLine as GoToLineAction, IpcMessage, NewTerminal, NewTerminalTab, OpenConfigFile, OpenFile,
+    OpenFolder, OpenKeymapFile, OpenSettings, Quit, SelectTheme, ShowHistory, ToggleSidebar,
+    ToggleSidebarPosition, keymap, reload,
+    session::{self, Session},
+    settings::{SettingsEvent, SettingsView},
     state::{self, MAX_SIDEBAR, MIN_SIDEBAR},
 };
 
@@ -53,6 +60,7 @@ enum OverlayKind {
     Palette,
     Goto,
     List,
+    Theme,
 }
 
 // the floating picker on top of the window, with where the focus goes back to
@@ -91,6 +99,13 @@ pub struct Root {
     lsp_notices: Vec<(String, bool)>,
     nav_back: Vec<Target>,
     nav_forward: Vec<Target>,
+    // the theme to bring back when the picker is closed without choosing
+    preview_original: Option<Theme>,
+    // the sidebar side of the config last seen, to notice edits of it
+    config_sidebar: SidebarPosition,
+    // last session written or scheduled, and the pending write
+    last_session: Option<Session>,
+    session_task: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -104,7 +119,9 @@ impl Root {
     ) -> Self {
         let workspace = cx.new(|cx| Workspace::new(Rc::clone(&factory), window, cx));
         let closing = workspace.clone();
+        let this = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
+            this.update(cx, |root, cx| root.save_session_now(cx)).ok();
             closing.update(cx, |ws, cx| ws.request_window_close(window, cx))
         });
         let saved = state::current(cx);
@@ -112,6 +129,12 @@ impl Root {
         let mut subscriptions = vec![
             cx.observe(&workspace, |this, _, cx| {
                 this.follow_active_file(cx);
+                this.schedule_session(cx);
+                cx.notify();
+            }),
+            cx.observe_global::<Config>(Self::config_changed),
+            cx.observe_global::<Theme>(|this, cx| {
+                this.rebuild_tints(cx);
                 cx.notify();
             }),
             cx.subscribe_in(
@@ -146,6 +169,9 @@ impl Root {
         if let Some(store) = &lsp {
             subscriptions.push(cx.subscribe_in(store, window, Self::on_lsp_event));
         }
+        if let Some(hub) = reload::hub(cx) {
+            subscriptions.push(cx.observe(&hub, |_, _, cx| cx.notify()));
+        }
         let mut this = Self {
             workspace,
             folder: None,
@@ -175,6 +201,12 @@ impl Root {
             lsp_notices: Vec::new(),
             nav_back: Vec::new(),
             nav_forward: Vec::new(),
+            preview_original: None,
+            config_sidebar: cx
+                .try_global::<Config>()
+                .map_or(SidebarPosition::Left, |c| c.sidebar_position),
+            last_session: None,
+            session_task: None,
             _subscriptions: subscriptions,
         };
         if let Some(folder) = folder {
@@ -218,7 +250,8 @@ impl Root {
             store.update(cx, |store, cx| store.set_root(root, cx));
         }
         self.followed = None;
-        state::update(cx, |state| state.last_root = Some(folder));
+        state::update(cx, |state| state.last_root = Some(folder.clone()));
+        self.restore_session(&folder, window, cx);
         self.follow_active_file(cx);
         cx.notify();
     }
@@ -250,13 +283,23 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         match event {
-            GitPanelEvent::OpenDiff { path, mode } => self.open_diff(path.clone(), *mode, window, cx),
-            GitPanelEvent::OpenFile(path) => self.open_path(path, Open::Tab, None, true, window, cx),
+            GitPanelEvent::OpenDiff { path, mode } => {
+                self.open_diff(path.clone(), *mode, window, cx)
+            }
+            GitPanelEvent::OpenFile(path) => {
+                self.open_path(path, Open::Tab, None, true, window, cx)
+            }
             GitPanelEvent::ShowHistory(file) => self.open_history(file.clone(), window, cx),
         }
     }
 
-    fn open_diff(&mut self, path: PathBuf, mode: DiffMode, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_diff(
+        &mut self,
+        path: PathBuf,
+        mode: DiffMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let key = DiffView::key(&path, mode);
         if self
             .workspace
@@ -264,16 +307,22 @@ impl Root {
         {
             return;
         }
-        let Some(model) = self.git.clone() else { return };
+        let Some(model) = self.git.clone() else {
+            return;
+        };
         let view = cx.new(|cx| DiffView::new(model, path, mode, cx));
-        self.workspace
-            .update(cx, |ws, cx| ws.open_item(Box::new(view), Open::Tab, true, window, cx));
+        self.workspace.update(cx, |ws, cx| {
+            ws.open_item(Box::new(view), Open::Tab, true, window, cx)
+        });
     }
 
     // the history of the repository, or of one file (absolute path)
     fn open_history(&mut self, file: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(model) = self.git.clone() else { return };
-        let Some(workdir) = model.read(cx).workdir().map(Path::to_path_buf) else {
+        let Some(workdir) = self
+            .git
+            .as_ref()
+            .and_then(|m| m.read(cx).workdir().map(Path::to_path_buf))
+        else {
             return;
         };
         let rel = file.and_then(|f| {
@@ -288,6 +337,26 @@ impl Root {
         {
             return;
         }
+        if let Some(view) = self.history_view(rel, window, cx) {
+            self.workspace.update(cx, |ws, cx| {
+                ws.open_item(Box::new(view), Open::Tab, true, window, cx)
+            });
+        }
+    }
+
+    // a history view wired to open diffs, `rel` is the file relative to the repository
+    fn history_view(
+        &mut self,
+        rel: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<HistoryView>> {
+        let model = self.git.clone()?;
+        // a session restore comes before the model has read the repository
+        let workdir = match model.read(cx).workdir() {
+            Some(workdir) => workdir.to_path_buf(),
+            None => git::find_repo_root(self.folder.as_deref()?)?,
+        };
         let root = workdir.clone();
         let view = cx.new(|cx| HistoryView::new(model, workdir, rel, cx));
         cx.subscribe_in(
@@ -300,8 +369,7 @@ impl Root {
             },
         )
         .detach();
-        self.workspace
-            .update(cx, |ws, cx| ws.open_item(Box::new(view), Open::Tab, true, window, cx));
+        Some(view)
     }
 
     fn show_history(&mut self, _: &ShowHistory, window: &mut Window, cx: &mut Context<Self>) {
@@ -324,6 +392,7 @@ impl Root {
         self.sidebar_visible = true;
         state::update(cx, |state| state.sidebar_visible = true);
         self.sidebar_tab = SidebarTab::Git;
+        self.schedule_session(cx);
         if let Some(panel) = &self.git_panel {
             panel.read(cx).focus_message(window, cx);
         }
@@ -335,7 +404,9 @@ impl Root {
             cx.notify();
             return;
         }
-        let Some(model) = self.git.clone() else { return };
+        let Some(model) = self.git.clone() else {
+            return;
+        };
         let picker = cx.new(|cx| BranchPicker::new(model, window, cx));
         cx.subscribe_in(&picker, window, |this, _, _: &PickerEvent, window, cx| {
             this.picker = None;
@@ -413,12 +484,16 @@ impl Root {
         let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let keep = how != Open::Preview;
         if how != Open::Split
-            && self
-                .workspace
-                .update(cx, |ws, cx| ws.focus_path(&canonical, keep, focus, window, cx))
+            && self.workspace.update(cx, |ws, cx| {
+                ws.focus_path(&canonical, keep, focus, window, cx)
+            })
         {
             if let Some((line, col, len)) = at {
-                let item = self.workspace.read(cx).active_item().map(|i| i.boxed_clone());
+                let item = self
+                    .workspace
+                    .read(cx)
+                    .active_item()
+                    .map(|i| i.boxed_clone());
                 if let Some(item) = item {
                     item.go_to(line, col, len, true, cx);
                 }
@@ -491,6 +566,287 @@ impl Root {
         }
     }
 
+    // config and themes
+
+    // a reload changed the config: the sidebar side follows an edit of it
+    fn config_changed(&mut self, cx: &mut Context<Self>) {
+        let side = cx.global::<Config>().sidebar_position;
+        if side != self.config_sidebar {
+            self.config_sidebar = side;
+            self.sidebar_position = side;
+            state::update(cx, |state| state.sidebar_position = None);
+        }
+        self.schedule_session(cx);
+        cx.notify();
+    }
+
+    fn end_theme_preview(&mut self, restore: bool, cx: &mut Context<Self>) {
+        if let Some(original) = self.preview_original.take()
+            && restore
+        {
+            cx.set_global(original);
+            cx.refresh_windows();
+        }
+    }
+
+    fn select_theme(&mut self, _: &SelectTheme, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(restore) = self.begin_overlay(OverlayKind::Theme, window, cx) else {
+            return;
+        };
+        self.preview_original = Some(cx.global::<Theme>().clone());
+        let current = cx.global::<Config>().theme.clone();
+        let picker = cx.new(|cx| ThemePicker::new(&current, window, cx));
+        let subscription = cx.subscribe_in(
+            &picker,
+            window,
+            |this, _, event: &ThemePickerEvent, window, cx| match event {
+                ThemePickerEvent::Preview(name) => {
+                    cx.set_global(Theme::by_name(name));
+                    cx.refresh_windows();
+                }
+                ThemePickerEvent::Accept(name) => {
+                    // the choice is saved, which loads the same theme through a reload
+                    this.preview_original = None;
+                    this.close_overlay(window, cx);
+                    let setting = theme::Setting::Str(name.clone());
+                    if let Err(err) = reload::set_setting(&["theme"], &setting, cx) {
+                        this.lsp_notices
+                            .push((format!("Cannot save the theme: {err}"), true));
+                        cx.notify();
+                    }
+                }
+                ThemePickerEvent::Dismiss => this.close_overlay(window, cx),
+            },
+        );
+        self.show_overlay(OverlayKind::Theme, picker.into(), subscription, restore, cx);
+    }
+
+    fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .workspace
+            .update(cx, |ws, cx| ws.focus_key("settings", window, cx))
+        {
+            return;
+        }
+        let view = cx.new(SettingsView::new);
+        cx.subscribe_in(
+            &view,
+            window,
+            |this, _, event: &SettingsEvent, window, cx| match event {
+                SettingsEvent::OpenConfigFile => this.open_config_file(&OpenConfigFile, window, cx),
+                SettingsEvent::SidebarPosition(side) => {
+                    this.sidebar_position = *side;
+                    state::update(cx, |state| state.sidebar_position = None);
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        self.workspace.update(cx, |ws, cx| {
+            ws.open_item(Box::new(view), Open::Tab, true, window, cx)
+        });
+    }
+
+    // opens a file of the config folder, creating it with `content` when missing
+    fn open_config_path(
+        &mut self,
+        path: Option<PathBuf>,
+        content: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = path else { return };
+        match reload::create_with(&path, content) {
+            Ok(()) => self.open_path(&path, Open::Tab, None, true, window, cx),
+            Err(err) => {
+                self.lsp_notices
+                    .push((format!("Cannot create {}: {err}", path.display()), true));
+                cx.notify();
+            }
+        }
+    }
+
+    fn open_keymap_file(
+        &mut self,
+        _: &OpenKeymapFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_config_path(keymap::path(), keymap::TEMPLATE, window, cx);
+    }
+
+    fn open_config_file(
+        &mut self,
+        _: &OpenConfigFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_config_path(Config::path(), "", window, cx);
+    }
+
+    // problems of the config files, one row each
+    fn config_notice_rows(
+        &self,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Vec<impl IntoElement + use<>> {
+        let Some(hub) = reload::hub(cx) else {
+            return Vec::new();
+        };
+        let problems: Vec<String> = hub.read(cx).problems().map(str::to_string).collect();
+        problems
+            .into_iter()
+            .enumerate()
+            .map(|(ix, text)| {
+                let hub = hub.clone();
+                div()
+                    .flex_none()
+                    .w_full()
+                    .max_h(px(80.))
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .bg(theme.panel_bg)
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .text_xs()
+                    .text_color(theme.diag_warning)
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(text))
+                    .child(
+                        div()
+                            .id(("dismiss-config-notice", ix))
+                            .cursor_pointer()
+                            .text_color(theme.muted_fg)
+                            .hover(|s| s.text_color(theme.fg))
+                            .on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.dismiss(ix, cx)))
+                            .child("\u{2715}"),
+                    )
+            })
+            .collect()
+    }
+
+    // sessions
+
+    fn sidebar_tab_name(&self) -> &'static str {
+        match self.sidebar_tab {
+            SidebarTab::Files => "files",
+            SidebarTab::Search => "search",
+            SidebarTab::Git => "git",
+        }
+    }
+
+    fn session_enabled(&self, cx: &gpui::App) -> bool {
+        self.folder.is_some()
+            && cx
+                .try_global::<Config>()
+                .is_none_or(|config| config.restore_session)
+    }
+
+    fn current_session(&self, cx: &gpui::App) -> Session {
+        let layout = self.workspace.read(cx).snapshot(cx);
+        let width: f32 = self.sidebar_width.into();
+        Session::new(layout, self.sidebar_visible, width, self.sidebar_tab_name())
+    }
+
+    // writes the session a second after the last change, nothing happens when it is unchanged
+    fn schedule_session(&mut self, cx: &mut Context<Self>) {
+        if !self.session_enabled(cx) || self.session_task.is_some() {
+            return;
+        }
+        let session = self.current_session(cx);
+        if self.last_session.as_ref() == Some(&session) {
+            return;
+        }
+        self.session_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            this.update(cx, |this, cx| this.save_session_now(cx)).ok();
+        }));
+    }
+
+    pub fn save_session_now(&mut self, cx: &mut Context<Self>) {
+        self.session_task = None;
+        let Some(folder) = self.folder.clone().filter(|_| self.session_enabled(cx)) else {
+            return;
+        };
+        let session = self.current_session(cx);
+        if self.last_session.as_ref() != Some(&session) {
+            session::save(&folder, &session);
+            self.last_session = Some(session);
+        }
+    }
+
+    // brings back the panes and tabs saved for this folder into a blank window
+    fn restore_session(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.session_enabled(cx) || !self.workspace.read(cx).is_blank() {
+            return;
+        }
+        let Some(saved) = session::load(folder) else {
+            return;
+        };
+        self.sidebar_visible = saved.sidebar_visible;
+        self.sidebar_width = px(saved.sidebar_width.clamp(MIN_SIDEBAR, MAX_SIDEBAR));
+        self.sidebar_tab = match saved.sidebar_tab.as_str() {
+            "search" => SidebarTab::Search,
+            "git" => SidebarTab::Git,
+            _ => SidebarTab::Files,
+        };
+        let items: Vec<Vec<Option<Box<dyn ItemHandle>>>> = saved
+            .layout
+            .items()
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|item| self.make_saved(item, window, cx))
+                    .collect()
+            })
+            .collect();
+        self.workspace
+            .update(cx, |ws, cx| ws.restore(&saved.layout, items, window, cx));
+        self.last_session = Some(self.current_session(cx));
+    }
+
+    // the tab a saved item stands for, none when its file or repository is gone
+    fn make_saved(
+        &mut self,
+        item: &SavedItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Box<dyn ItemHandle>> {
+        match item {
+            SavedItem::Editor {
+                path,
+                line,
+                col,
+                top,
+            } => {
+                if !path.is_file() {
+                    return None;
+                }
+                let editor = Editor::open(path, cx).ok()?;
+                let (line, col, top) = (*line, *col, *top);
+                editor.update(cx, |e, cx| e.restore_view(line, col, top, cx));
+                Some(Box::new(editor))
+            }
+            SavedItem::Terminal { cwd } => {
+                let terminal = self.spawn_terminal(Some(cwd.clone()), window, cx)?;
+                Some(Box::new(terminal))
+            }
+            SavedItem::Diff { path, mode } => {
+                let mode = DiffView::mode_from_text(mode)?;
+                let model = self.git.clone()?;
+                let path = path.clone();
+                let view = cx.new(|cx| DiffView::new(model, path, mode, cx));
+                Some(Box::new(view))
+            }
+            SavedItem::History { file } => {
+                let view = self.history_view(file.clone(), window, cx)?;
+                Some(Box::new(view))
+            }
+        }
+    }
+
     // language servers
 
     fn on_lsp_event(
@@ -542,7 +898,12 @@ impl Root {
         let item = self.workspace.read(cx).active_item()?;
         let path = item.path(cx)?;
         let (line, col) = item.cursor_position(cx)?;
-        Some(Target { path, line, col, len: 0 })
+        Some(Target {
+            path,
+            line,
+            col,
+            len: 0,
+        })
     }
 
     fn navigate_history(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -579,7 +940,10 @@ impl Root {
 
     fn show_list_picker(&mut self, spec: PickerSpec, window: &mut Window, cx: &mut Context<Self>) {
         let restore = match self.overlay.take() {
-            Some(open) => open.restore,
+            Some(open) => {
+                self.end_theme_preview(true, cx);
+                open.restore
+            }
             None => window.focused(cx),
         };
         let picker = cx.new(|cx| ListPicker::new(spec, window, cx));
@@ -598,7 +962,12 @@ impl Root {
         self.show_overlay(OverlayKind::List, picker.into(), subscription, restore, cx);
     }
 
-    fn workspace_symbols(&mut self, _: &WorkspaceSymbols, window: &mut Window, cx: &mut Context<Self>) {
+    fn workspace_symbols(
+        &mut self,
+        _: &WorkspaceSymbols,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let near = self
             .workspace
             .read(cx)
@@ -607,14 +976,23 @@ impl Root {
         let from = self.current_target(cx);
         match editor::workspace_symbols(near, from, cx) {
             Some(spec) => self.show_list_picker(spec, window, cx),
-            None => self.lsp_notices.push(("No language server is running".into(), false)),
+            None => self
+                .lsp_notices
+                .push(("No language server is running".into(), false)),
         }
         cx.notify();
     }
 
     // every diagnostic of the workspace, errors first
-    fn show_diagnostics(&mut self, _: &ShowDiagnostics, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(store) = self.lsp.clone() else { return };
+    fn show_diagnostics(
+        &mut self,
+        _: &ShowDiagnostics,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = self.lsp.clone() else {
+            return;
+        };
         let folder = self.folder.clone();
         let from = self.current_target(cx);
         let items: Vec<PickerItem> = store
@@ -628,7 +1006,12 @@ impl Root {
                 };
                 let line = diag.range.start.line as usize + 1;
                 let col = diag.range.start.character as usize + 1;
-                let target = Target { path, line, col, len: 0 };
+                let target = Target {
+                    path,
+                    line,
+                    col,
+                    len: 0,
+                };
                 let hint = match Severity::from_lsp(diag.severity) {
                     Severity::Error => "error",
                     Severity::Warning => "warning",
@@ -649,11 +1032,15 @@ impl Root {
             })
             .collect();
         if items.is_empty() {
-            self.lsp_notices.push(("No problems in the workspace".into(), false));
+            self.lsp_notices
+                .push(("No problems in the workspace".into(), false));
             cx.notify();
             return;
         }
-        let spec = PickerSpec { placeholder: "Problems in the workspace".into(), source: PickerSource::Static(items) };
+        let spec = PickerSpec {
+            placeholder: "Problems in the workspace".into(),
+            source: PickerSource::Static(items),
+        };
         self.show_list_picker(spec, window, cx);
     }
 
@@ -663,6 +1050,7 @@ impl Root {
         let Some(overlay) = self.overlay.take() else {
             return;
         };
+        self.end_theme_preview(true, cx);
         let handle = overlay.restore.or_else(|| {
             self.workspace
                 .read(cx)
@@ -689,7 +1077,10 @@ impl Root {
                 self.close_overlay(window, cx);
                 None
             }
-            Some(open) => Some(open.restore),
+            Some(open) => {
+                self.end_theme_preview(true, cx);
+                Some(open.restore)
+            }
             None => Some(window.focused(cx)),
         }
     }
@@ -739,7 +1130,13 @@ impl Root {
                 }
             },
         );
-        self.show_overlay(OverlayKind::Finder, finder.into(), subscription, restore, cx);
+        self.show_overlay(
+            OverlayKind::Finder,
+            finder.into(),
+            subscription,
+            restore,
+            cx,
+        );
     }
 
     fn command_palette(&mut self, _: &CommandPalette, window: &mut Window, cx: &mut Context<Self>) {
@@ -766,7 +1163,13 @@ impl Root {
                 }
             },
         );
-        self.show_overlay(OverlayKind::Palette, palette.into(), subscription, restore, cx);
+        self.show_overlay(
+            OverlayKind::Palette,
+            palette.into(),
+            subscription,
+            restore,
+            cx,
+        );
     }
 
     fn go_to_line(&mut self, _: &GoToLineAction, window: &mut Window, cx: &mut Context<Self>) {
@@ -789,7 +1192,11 @@ impl Root {
                 GotoEvent::Go { line, col } => {
                     let (line, col) = (*line, *col);
                     this.close_overlay(window, cx);
-                    let item = this.workspace.read(cx).active_item().map(|i| i.boxed_clone());
+                    let item = this
+                        .workspace
+                        .read(cx)
+                        .active_item()
+                        .map(|i| i.boxed_clone());
                     if let Some(item) = item {
                         item.go_to(line, col, 0, true, cx);
                     }
@@ -815,6 +1222,7 @@ impl Root {
         self.sidebar_visible = true;
         state::update(cx, |state| state.sidebar_visible = true);
         self.sidebar_tab = SidebarTab::Search;
+        self.schedule_session(cx);
         search.update(cx, |panel, cx| panel.focus_query(selected, window, cx));
         cx.notify();
     }
@@ -827,7 +1235,12 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         match event {
-            SearchEvent::Open { path, line, col, len } => {
+            SearchEvent::Open {
+                path,
+                line,
+                col,
+                len,
+            } => {
                 self.open_path(path, Open::Tab, Some((*line, *col, *len)), true, window, cx);
                 self.focus_active_item(window, cx);
             }
@@ -850,6 +1263,7 @@ impl Root {
         self.sidebar_visible = !self.sidebar_visible;
         let visible = self.sidebar_visible;
         state::update(cx, |state| state.sidebar_visible = visible);
+        self.schedule_session(cx);
         if !visible {
             let item = self
                 .workspace
@@ -870,6 +1284,7 @@ impl Root {
             state::update(cx, |state| state.sidebar_visible = true);
         }
         self.sidebar_tab = SidebarTab::Files;
+        self.schedule_session(cx);
         let active = self
             .workspace
             .read(cx)
@@ -930,6 +1345,7 @@ impl Root {
         if std::mem::take(&mut self.resizing) {
             let width: f32 = self.sidebar_width.into();
             state::update(cx, |state| state.sidebar_width = width);
+            self.schedule_session(cx);
         }
     }
 
@@ -960,11 +1376,15 @@ impl Root {
             // a file that is already open just gets focus, unless the caller waits on it
             if !anchored && wait.is_none() {
                 let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-                let shown = self
-                    .workspace
-                    .update(cx, |ws, cx| ws.focus_path(&canonical, true, true, window, cx));
+                let shown = self.workspace.update(cx, |ws, cx| {
+                    ws.focus_path(&canonical, true, true, window, cx)
+                });
                 if shown {
-                    let item = self.workspace.read(cx).active_item().map(|i| i.boxed_clone());
+                    let item = self
+                        .workspace
+                        .read(cx)
+                        .active_item()
+                        .map(|i| i.boxed_clone());
                     if let (Some(item), Some(line)) = (item, spec.line) {
                         item.go_to(line, spec.col.unwrap_or(1), 0, true, cx);
                     }
@@ -1056,27 +1476,18 @@ impl Root {
         }
     }
 
-    // a terminal in a split of the active pane (right or below), or as a tab of it
-    fn new_terminal(
+    // a shell in `cwd` whose file links open in this window
+    fn spawn_terminal(
         &mut self,
         cwd: Option<PathBuf>,
-        split: Option<Axis>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let cwd = cwd
-            .or_else(|| {
-                self.workspace
-                    .read(cx)
-                    .active_item()
-                    .and_then(|item| item.working_dir(cx))
-            })
-            .or_else(|| self.folder.clone());
+    ) -> Option<Entity<Terminal>> {
         let terminal = match Terminal::spawn(cwd, cx) {
             Ok(terminal) => terminal,
             Err(err) => {
                 eprintln!("cannot start the terminal: {err}");
-                return;
+                return None;
             }
         };
         cx.subscribe_in(
@@ -1094,6 +1505,28 @@ impl Root {
             },
         )
         .detach();
+        Some(terminal)
+    }
+
+    // a terminal in a split of the active pane (right or below), or as a tab of it
+    fn new_terminal(
+        &mut self,
+        cwd: Option<PathBuf>,
+        split: Option<Axis>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cwd = cwd
+            .or_else(|| {
+                self.workspace
+                    .read(cx)
+                    .active_item()
+                    .and_then(|item| item.working_dir(cx))
+            })
+            .or_else(|| self.folder.clone());
+        let Some(terminal) = self.spawn_terminal(cwd, window, cx) else {
+            return;
+        };
         let item: Box<dyn ItemHandle> = Box::new(terminal);
         self.workspace.update(cx, |ws, cx| match split {
             Some(axis) => ws.split_item(item, axis, window, cx),
@@ -1164,8 +1597,14 @@ impl Root {
 
     fn sidebar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let width = self.sidebar_width;
-        let git_panel = self.git_panel.clone().filter(|_| self.sidebar_tab == SidebarTab::Git);
-        let search = self.search.clone().filter(|_| self.sidebar_tab == SidebarTab::Search);
+        let git_panel = self
+            .git_panel
+            .clone()
+            .filter(|_| self.sidebar_tab == SidebarTab::Git);
+        let search = self
+            .search
+            .clone()
+            .filter(|_| self.sidebar_tab == SidebarTab::Search);
         let body = match (&self.panel, git_panel) {
             _ if search.is_some() => {
                 let search = search.unwrap();
@@ -1236,14 +1675,15 @@ impl Root {
     }
 
     fn sidebar_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let changes = self
-            .git
-            .as_ref()
-            .map_or(0, |g| {
-                let sections = &g.read(cx).sections;
-                sections.staged.len() + sections.changes.len() + sections.conflicts.len()
-            });
-        let tab = |id: &'static str, icon: &'static str, which: SidebarTab, badge: usize, cx: &mut Context<Self>| {
+        let changes = self.git.as_ref().map_or(0, |g| {
+            let sections = &g.read(cx).sections;
+            sections.staged.len() + sections.changes.len() + sections.conflicts.len()
+        });
+        let tab = |id: &'static str,
+                   icon: &'static str,
+                   which: SidebarTab,
+                   badge: usize,
+                   cx: &mut Context<Self>| {
             let active = self.sidebar_tab == which;
             div()
                 .id(id)
@@ -1258,6 +1698,7 @@ impl Root {
                 .hover(|s| s.bg(theme.hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.sidebar_tab = which;
+                    this.schedule_session(cx);
                     cx.notify();
                 }))
                 .child(gpui::svg().path(icon).size(px(16.)).text_color(if active {
@@ -1291,9 +1732,27 @@ impl Root {
             .px_2()
             .border_b_1()
             .border_color(theme.border)
-            .child(tab("tab-files", "icons/files.svg", SidebarTab::Files, 0, cx))
-            .child(tab("tab-search", "icons/search.svg", SidebarTab::Search, 0, cx))
-            .child(tab("tab-git", "icons/git-branch.svg", SidebarTab::Git, changes, cx))
+            .child(tab(
+                "tab-files",
+                "icons/files.svg",
+                SidebarTab::Files,
+                0,
+                cx,
+            ))
+            .child(tab(
+                "tab-search",
+                "icons/search.svg",
+                SidebarTab::Search,
+                0,
+                cx,
+            ))
+            .child(tab(
+                "tab-git",
+                "icons/git-branch.svg",
+                SidebarTab::Git,
+                changes,
+                cx,
+            ))
             .child(div().flex_1())
             .child(
                 div()
@@ -1321,7 +1780,11 @@ impl Root {
             )
     }
 
-    fn git_status_items(&self, theme: &Theme, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn git_status_items(
+        &self,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let model = self.git.as_ref()?.read(cx);
         if !model.is_repo() {
             return None;
@@ -1356,7 +1819,12 @@ impl Root {
                         .cursor_pointer()
                         .hover(|s| s.bg(theme.hover).text_color(theme.fg))
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(window, cx)))
-                        .child(gpui::svg().path("icons/git-branch.svg").size(px(12.)).text_color(muted))
+                        .child(
+                            gpui::svg()
+                                .path("icons/git-branch.svg")
+                                .size(px(12.))
+                                .text_color(muted),
+                        )
                         .child(format!("{name}{counters}")),
                 )
                 .child(
@@ -1373,7 +1841,12 @@ impl Root {
                                 git.update(cx, |git, cx| git.sync(cx));
                             }
                         }))
-                        .child(gpui::svg().path("icons/sync.svg").size(px(12.)).text_color(muted)),
+                        .child(
+                            gpui::svg()
+                                .path("icons/sync.svg")
+                                .size(px(12.))
+                                .text_color(muted),
+                        ),
                 )
                 .children(busy.map(|label| format!("{label}..."))),
         )
@@ -1399,7 +1872,13 @@ impl Root {
                     .border_color(theme.border)
                     .text_xs()
                     .text_color(if *error { theme.diag_error } else { theme.fg })
-                    .child(div().flex_1().min_w_0().overflow_hidden().child(text.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .child(text.clone()),
+                    )
                     .child(
                         div()
                             .id(("dismiss-lsp-notice", ix))
@@ -1419,7 +1898,11 @@ impl Root {
     }
 
     // server activity and problem counts, left side of the status bar
-    fn lsp_status_items(&self, theme: &Theme, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn lsp_status_items(
+        &self,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let store = self.lsp.as_ref()?.read(cx);
         let servers = store.status();
         if servers.is_empty() {
@@ -1439,7 +1922,11 @@ impl Root {
             .iter()
             .filter(|s| matches!(s.state, ServerState::Restarting(_) | ServerState::Failed))
             .map(|s| {
-                let what = if s.state == ServerState::Failed { "stopped" } else { "restarting" };
+                let what = if s.state == ServerState::Failed {
+                    "stopped"
+                } else {
+                    "restarting"
+                };
                 format!("{} {what}", s.name)
             })
             .collect();
@@ -1451,7 +1938,11 @@ impl Root {
                 .with_animation(
                     id,
                     gpui::Animation::new(std::time::Duration::from_millis(1000)).repeat(),
-                    |svg, delta| svg.with_transformation(gpui::Transformation::rotate(gpui::percentage(delta))),
+                    |svg, delta| {
+                        svg.with_transformation(gpui::Transformation::rotate(gpui::percentage(
+                            delta,
+                        )))
+                    },
                 )
         };
         Some(
@@ -1479,7 +1970,11 @@ impl Root {
                         )
                         .child(
                             div()
-                                .text_color(if warnings > 0 { theme.diag_warning } else { muted })
+                                .text_color(if warnings > 0 {
+                                    theme.diag_warning
+                                } else {
+                                    muted
+                                })
                                 .child(format!("\u{25b2} {warnings}")),
                         ),
                 )
@@ -1495,9 +1990,10 @@ impl Root {
                         .child(spinner("lsp-busy"))
                         .child(text)
                 }))
-                .children((!down.is_empty()).then(|| {
-                    div().text_color(theme.diag_warning).child(down.join(", "))
-                })),
+                .children(
+                    (!down.is_empty())
+                        .then(|| div().text_color(theme.diag_warning).child(down.join(", "))),
+                ),
         )
     }
 
@@ -1517,8 +2013,18 @@ impl Root {
                 .border_t_1()
                 .border_color(theme.border)
                 .text_xs()
-                .text_color(if notice.error { theme.git_deleted } else { theme.fg })
-                .child(div().flex_1().min_w_0().overflow_hidden().child(notice.text))
+                .text_color(if notice.error {
+                    theme.git_deleted
+                } else {
+                    theme.fg
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(notice.text),
+                )
                 .child(
                     div()
                         .id("dismiss-notice")
@@ -1583,6 +2089,10 @@ fn sidebar_width_at(x: Pixels, window: Pixels, position: SidebarPosition) -> Pix
 impl Render for Root {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
+        let ui_font = cx
+            .try_global::<Config>()
+            .and_then(|c| c.ui_font_family.clone())
+            .filter(|f| !f.is_empty());
         let sidebar = self.sidebar_visible.then(|| self.sidebar(&theme, cx));
         let on_right = self.sidebar_position == SidebarPosition::Right;
         let (sidebar_left, sidebar_right) = match sidebar {
@@ -1603,6 +2113,7 @@ impl Render for Root {
             .flex_col()
             .bg(theme.bg)
             .text_color(theme.fg)
+            .when_some(ui_font, |d, family| d.font_family(family))
             .on_action(cx.listener(Self::open_dialog))
             .on_action(cx.listener(Self::open_folder))
             .on_action(cx.listener(Self::toggle_sidebar))
@@ -1615,6 +2126,10 @@ impl Render for Root {
             .on_action(cx.listener(Self::command_palette))
             .on_action(cx.listener(Self::go_to_line))
             .on_action(cx.listener(Self::file_history))
+            .on_action(cx.listener(Self::select_theme))
+            .on_action(cx.listener(Self::open_settings))
+            .on_action(cx.listener(Self::open_keymap_file))
+            .on_action(cx.listener(Self::open_config_file))
             .on_action(cx.listener(Self::workspace_symbols))
             .on_action(cx.listener(Self::show_diagnostics))
             .on_action(cx.listener(|this, _: &NavigateBack, window, cx| {
@@ -1623,11 +2138,9 @@ impl Render for Root {
             .on_action(cx.listener(|this, _: &NavigateForward, window, cx| {
                 this.navigate_history(false, window, cx)
             }))
-            .on_mouse_move(
-                cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                    this.resize_sidebar(event, window, cx)
-                }),
-            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.resize_sidebar(event, window, cx)
+            }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_resize(cx)),
@@ -1664,6 +2177,7 @@ impl Render for Root {
             )
             .children(self.notice_bar(&theme, cx))
             .children(self.lsp_notice_rows(&theme, cx))
+            .children(self.config_notice_rows(&theme, cx))
             .child(self.statusbar(&theme, cx))
             .children(picker)
             .children(self.overlay.as_ref().map(|o| o.view.clone()))
@@ -1699,6 +2213,7 @@ mod tests {
     // drives the whole window like the user does: editor, terminal, `neu`, explorer clicks
     #[gpui::test]
     async fn editor_terminal_and_neu_routing(cx: &mut TestAppContext) {
+        let _guard = reload::HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("neu-root-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("home")).unwrap();
@@ -1729,18 +2244,31 @@ mod tests {
 
         // an editor, then ctrl+` gives editor left and terminal right
         root.update_in(vcx, |r, w, cx| {
-            r.open_files(&[spec(&dir.join("a.rs"))], Mode::Tab, None, None, w, cx).unwrap()
+            r.open_files(&[spec(&dir.join("a.rs"))], Mode::Tab, None, None, w, cx)
+                .unwrap()
         });
-        root.update_in(vcx, |r, w, cx| r.new_terminal(None, Some(Axis::Horizontal), w, cx));
+        root.update_in(vcx, |r, w, cx| {
+            r.new_terminal(None, Some(Axis::Horizontal), w, cx)
+        });
         let ids = panes(vcx);
         assert_eq!(ids.len(), 2);
         assert_eq!(titles(vcx, ids[0]), ["a.rs"]);
         assert_eq!(titles(vcx, ids[1]).len(), 1);
-        let origin = ws.read_with(vcx, |ws, cx| ws.active_item().unwrap().origin_id(cx)).unwrap();
+        let origin = ws
+            .read_with(vcx, |ws, cx| ws.active_item().unwrap().origin_id(cx))
+            .unwrap();
 
         // `neu b.rs` and the explorer both add a tab to the editor pane
         root.update_in(vcx, |r, w, cx| {
-            r.open_files(&[spec(&dir.join("b.rs"))], Mode::Tab, Some(origin), None, w, cx).unwrap()
+            r.open_files(
+                &[spec(&dir.join("b.rs"))],
+                Mode::Tab,
+                Some(origin),
+                None,
+                w,
+                cx,
+            )
+            .unwrap()
         });
         assert_eq!(titles(vcx, ids[0]), ["a.rs", "b.rs"]);
         root.update_in(vcx, |r, w, cx| r.focus_origin_for_test(origin, w, cx));
@@ -1753,13 +2281,23 @@ mod tests {
         assert_eq!(titles(vcx, ids[0]), ["a.rs", "b.rs", "d.rs"]);
         assert_eq!(ws.read_with(vcx, |ws, _| ws.preview_ix(ids[0])), Some(2));
         // an open file is only activated, and keeping it ends the preview
-        root.update_in(vcx, |r, w, cx| r.open_path(&dir.join("d.rs"), Open::Tab, None, true, w, cx));
+        root.update_in(vcx, |r, w, cx| {
+            r.open_path(&dir.join("d.rs"), Open::Tab, None, true, w, cx)
+        });
         assert_eq!(titles(vcx, ids[0]).len(), 3);
         assert_eq!(ws.read_with(vcx, |ws, _| ws.preview_ix(ids[0])), None);
 
         // `neu -s` splits right of the origin terminal
         root.update_in(vcx, |r, w, cx| {
-            r.open_files(&[spec(&dir.join("c.rs"))], Mode::Split, Some(origin), None, w, cx).unwrap()
+            r.open_files(
+                &[spec(&dir.join("c.rs"))],
+                Mode::Split,
+                Some(origin),
+                None,
+                w,
+                cx,
+            )
+            .unwrap()
         });
         let ids = panes(vcx);
         assert_eq!(ids.len(), 3);
@@ -1767,5 +2305,152 @@ mod tests {
         assert_eq!(titles(vcx, ids[0]).len(), 3);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // panes, tabs, cursors and terminal folders come back in a new window on the same root
+    #[gpui::test]
+    async fn a_session_restores_panes_tabs_and_cursors(cx: &mut TestAppContext) {
+        let _guard = reload::HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("neu-session-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("home")).unwrap();
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        let text: String = (1..=200).map(|n| format!("line {n}\n")).collect();
+        for name in ["a.rs", "b.rs"] {
+            fs::write(dir.join(name), &text).unwrap();
+        }
+        fs::write(dir.join("gone.rs"), "x\n").unwrap();
+        let dir = fs::canonicalize(&dir).unwrap();
+        unsafe { std::env::set_var("HOME", dir.join("home")) };
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            cx.set_global(Config::default());
+            editor::init(cx);
+            files::init(cx);
+            git_ui::init(cx);
+            search_ui::init(cx);
+            terminal::init(cx);
+        });
+        let factory: ItemFactory = Rc::new(|_, cx| Box::new(Editor::empty(cx)));
+        let root_dir = dir.clone();
+        let make = factory.clone();
+        let (root, vcx) = cx.add_window_view(move |window, cx| {
+            Root::new(Some(root_dir), Vec::new(), make, window, cx)
+        });
+        let ws = root.read_with(vcx, |r, _| r.workspace.clone());
+        let at = |line, col| Some((line, col, 0));
+        root.update_in(vcx, |r, w, cx| {
+            r.open_path(&dir.join("a.rs"), Open::Tab, at(42, 3), true, w, cx);
+            r.open_path(&dir.join("gone.rs"), Open::Tab, None, true, w, cx);
+            r.open_path(&dir.join("b.rs"), Open::Preview, at(7, 1), true, w, cx);
+            r.new_terminal(Some(dir.join("sub")), Some(Axis::Horizontal), w, cx);
+            r.sidebar_tab = SidebarTab::Git;
+            r.save_session_now(cx);
+        });
+        let saved = ws.read_with(vcx, |ws, cx| ws.snapshot(cx));
+        assert_eq!(saved.panes.len(), 2);
+        fs::remove_file(dir.join("gone.rs")).unwrap();
+
+        // the same root in a fresh window: gone.rs is skipped, the rest is back
+        let root_dir = dir.clone();
+        let (again, vcx) = cx.add_window_view(move |window, cx| {
+            Root::new(Some(root_dir), Vec::new(), factory, window, cx)
+        });
+        let ws = again.read_with(vcx, |r, _| r.workspace.clone());
+        let panes = ws.read_with(vcx, |ws, _| ws.pane_ids());
+        assert_eq!(panes.len(), 2);
+        let titles = |vcx: &mut gpui::VisualTestContext, pane| {
+            ws.read_with(vcx, |ws, cx| ws.pane_titles(pane, cx))
+        };
+        assert_eq!(titles(vcx, panes[0]), ["a.rs", "b.rs"]);
+        assert_eq!(titles(vcx, panes[1]).len(), 1);
+        assert_eq!(ws.read_with(vcx, |ws, _| ws.preview_ix(panes[0])), Some(1));
+        let (cursor, terminal_dir) = ws.read_with(vcx, |ws, cx| {
+            (
+                ws.pane_item(panes[0], 0).unwrap().cursor_position(cx),
+                ws.pane_item(panes[1], 0).unwrap().working_dir(cx),
+            )
+        });
+        assert_eq!(cursor, Some((42, 3)));
+        assert_eq!(terminal_dir, Some(dir.join("sub")));
+        assert!(again.read_with(vcx, |r, _| r.sidebar_tab == SidebarTab::Git));
+
+        // restore_session = false leaves a new window blank
+        cx.update(|cx| {
+            cx.set_global(Config {
+                restore_session: false,
+                ..Config::default()
+            })
+        });
+        let root_dir = dir.clone();
+        let factory: ItemFactory = Rc::new(|_, cx| Box::new(Editor::empty(cx)));
+        let (off, vcx) = cx.add_window_view(move |window, cx| {
+            Root::new(Some(root_dir), Vec::new(), factory, window, cx)
+        });
+        let ws = off.read_with(vcx, |r, _| r.workspace.clone());
+        assert_eq!(ws.read_with(vcx, |ws, _| ws.pane_ids().len()), 1);
+        assert!(ws.read_with(vcx, |ws, _| ws.is_blank()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // moving in the theme picker previews, escape restores, enter saves to config.toml
+    #[gpui::test]
+    async fn the_theme_picker_previews_restores_and_persists(cx: &mut TestAppContext) {
+        let _guard = reload::HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("neu-themepick-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let config_dir = dir.join("home/.config/neutronium");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(
+            config_dir.join("config.toml"),
+            "# keep me\nfont_size = 14.0\n",
+        )
+        .unwrap();
+        let dir = fs::canonicalize(&dir).unwrap();
+        unsafe { std::env::set_var("HOME", dir.join("home")) };
+        cx.update(|cx| {
+            cx.set_global(Theme::catppuccin_mocha());
+            cx.set_global(Config::load());
+            editor::init(cx);
+            files::init(cx);
+            git_ui::init(cx);
+            search_ui::init(cx);
+            terminal::init(cx);
+        });
+        let factory: ItemFactory = Rc::new(|_, cx| Box::new(Editor::empty(cx)));
+        let (root, vcx) = cx.add_window_view(move |window, cx| {
+            Root::new(Some(dir.clone()), Vec::new(), factory, window, cx)
+        });
+        let bg = |vcx: &mut gpui::VisualTestContext| vcx.update(|_, cx| cx.global::<Theme>().bg);
+        let mocha = bg(vcx);
+
+        root.update_in(vcx, |r, w, cx| r.select_theme(&SelectTheme, w, cx));
+        vcx.simulate_keystrokes("down");
+        // the next theme in the list is Catppuccin Macchiato
+        assert_eq!(bg(vcx), Theme::by_name("catppuccin-macchiato").bg);
+        vcx.simulate_keystrokes("escape");
+        assert_eq!(bg(vcx), mocha);
+        assert!(root.read_with(vcx, |r, _| r.overlay.is_none()));
+
+        root.update_in(vcx, |r, w, cx| r.select_theme(&SelectTheme, w, cx));
+        vcx.simulate_keystrokes("down down enter");
+        assert_eq!(bg(vcx), Theme::by_name("catppuccin-frappe").bg);
+        let text = fs::read_to_string(config_dir.join("config.toml")).unwrap();
+        assert!(text.starts_with("# keep me\n"), "{text}");
+        assert!(text.contains("theme = \"catppuccin-frappe\""), "{text}");
+        assert!(text.contains("font_size = 14.0"), "{text}");
+        assert_eq!(
+            cx.update(|cx| cx.global::<Config>().theme.clone()),
+            "catppuccin-frappe"
+        );
+        let _ = fs::remove_dir_all(
+            config_dir
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap(),
+        );
     }
 }

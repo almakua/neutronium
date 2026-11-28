@@ -86,7 +86,7 @@ impl ListPicker {
                     cx.emit(ListPickerEvent::Accept(item.accept.clone()));
                 }
             }
-            ModalEvent::Chip => {}
+            ModalEvent::Chip | ModalEvent::Selected(_) => {}
             ModalEvent::Dismiss => cx.emit(ListPickerEvent::Dismiss),
         }
     }

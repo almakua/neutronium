@@ -1,6 +1,8 @@
 mod config;
+mod edit;
 
 pub use config::{Config, LspConfig, SidebarPosition};
+pub use edit::{Setting, edit_config_text, set_config_value};
 
 use std::collections::HashMap;
 
@@ -10,7 +12,7 @@ use serde::Deserialize;
 // the theme used when `theme` is unset or unknown
 pub const DEFAULT_THEME: &str = "catppuccin-mocha";
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Syntax {
     pub keyword: Hsla,
     pub string: Hsla,
@@ -25,6 +27,10 @@ pub struct Syntax {
     pub punctuation: Hsla,
     pub attribute: Hsla,
     pub tag: Hsla,
+    // function parameters
+    pub parameter: Hsla,
+    // draw comments in italics
+    pub italic_comments: bool,
 }
 
 // black red green yellow blue magenta cyan white, then the bright variants
@@ -47,7 +53,7 @@ pub const ANSI_NAMES: [&str; 16] = [
     "bright_white",
 ];
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Theme {
     pub bg: Hsla,
     pub panel_bg: Hsla,
@@ -104,10 +110,20 @@ fn palette8(colors: [u32; 8]) -> [Hsla; 8] {
 struct ThemeFile {
     base: Option<String>,
     #[serde(default)]
-    syntax: HashMap<String, String>,
+    syntax: HashMap<String, toml::Value>,
     #[serde(flatten)]
     colors: HashMap<String, toml::Value>,
 }
+
+// built in themes as (file name, label)
+pub const BUILTIN_THEMES: [(&str, &str); 6] = [
+    ("catppuccin-mocha", "Catppuccin Mocha"),
+    ("catppuccin-macchiato", "Catppuccin Macchiato"),
+    ("catppuccin-frappe", "Catppuccin Frapp\u{e9}"),
+    ("catppuccin-latte", "Catppuccin Latte"),
+    ("dark", "Dark"),
+    ("light", "Light"),
+];
 
 // `#rrggbb` or `#rrggbbaa`
 pub fn parse_color(text: &str) -> Option<Hsla> {
@@ -121,40 +137,87 @@ pub fn parse_color(text: &str) -> Option<Hsla> {
 }
 
 impl Theme {
+    fn builtin(name: &str) -> Option<Self> {
+        Some(match name {
+            "catppuccin-mocha" => Self::catppuccin(&MOCHA, false),
+            "catppuccin-macchiato" => Self::catppuccin(&MACCHIATO, false),
+            "catppuccin-frappe" => Self::catppuccin(&FRAPPE, false),
+            "catppuccin-latte" => Self::catppuccin(&LATTE, true),
+            "dark" => Self::dark(),
+            "light" => Self::light(),
+            _ => return None,
+        })
+    }
+
     // built in names first, then `~/.config/neutronium/themes/<name>.toml`
     pub fn by_name(name: &str) -> Self {
-        match name {
-            DEFAULT_THEME => return Self::catppuccin_mocha(),
-            "dark" => return Self::dark(),
-            "light" => return Self::light(),
-            _ => {}
+        Self::load(name).unwrap_or_else(|_| Self::catppuccin_mocha())
+    }
+
+    // like `by_name` but says why a theme could not be used
+    pub fn load(name: &str) -> Result<Self, String> {
+        if let Some(theme) = Self::builtin(name) {
+            return Ok(theme);
         }
-        Config::themes_dir()
+        let path = Config::themes_dir()
             .map(|dir| dir.join(format!("{name}.toml")))
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .map(|text| Self::from_toml(&text))
-            .unwrap_or_else(Self::catppuccin_mocha)
+            .ok_or_else(|| "no home directory".to_string())?;
+        let text = std::fs::read_to_string(&path)
+            .map_err(|_| format!("theme \"{name}\" not found"))?;
+        Self::parse(&text).map_err(|err| format!("theme {name}.toml {err}"))
+    }
+
+    // every theme name that can be picked: built in ones, then files of the themes folder
+    pub fn names() -> Vec<String> {
+        let mut names: Vec<String> = BUILTIN_THEMES.iter().map(|(n, _)| n.to_string()).collect();
+        let mut custom: Vec<String> = Config::themes_dir()
+            .and_then(|dir| std::fs::read_dir(dir).ok())
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.ok()?.path();
+                if path.extension()? != "toml" {
+                    return None;
+                }
+                Some(path.file_stem()?.to_string_lossy().into_owned())
+            })
+            .filter(|name| !names.contains(name))
+            .collect();
+        custom.sort();
+        names.extend(custom);
+        names
+    }
+
+    // the text shown for a theme name
+    pub fn label(name: &str) -> String {
+        BUILTIN_THEMES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map_or_else(|| name.to_string(), |(_, label)| label.to_string())
     }
 
     // partial overrides on top of the base theme, bad entries are ignored
     pub fn from_toml(text: &str) -> Self {
-        let file: ThemeFile = toml::from_str(text).unwrap_or_default();
-        let mut theme = match file.base.as_deref() {
-            Some("light") => Self::light(),
-            Some(DEFAULT_THEME) => Self::catppuccin_mocha(),
-            _ => Self::dark(),
-        };
+        Self::parse(text).unwrap_or_else(|_| Self::dark())
+    }
+
+    // as `from_toml` but a file that is not valid toml is an error
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let file: ThemeFile = toml::from_str(text).map_err(|err| config::describe(text, &err))?;
+        let mut theme = file
+            .base
+            .as_deref()
+            .and_then(Self::builtin)
+            .unwrap_or_else(Self::dark);
         for (key, value) in &file.colors {
             if let Some(color) = value.as_str().and_then(parse_color) {
                 theme.set_color(key, color);
             }
         }
         for (key, value) in &file.syntax {
-            if let Some(color) = parse_color(value) {
-                theme.syntax.set_color(key, color);
-            }
+            theme.syntax.set_value(key, value);
         }
-        theme
+        Ok(theme)
     }
 
     fn set_color(&mut self, key: &str, color: Hsla) {
@@ -208,85 +271,78 @@ impl Theme {
         *slot = color;
     }
 
-    // the official Catppuccin Mocha palette mapped with its style guide, flamingo, maroon
-    // and sapphire have no slot yet
     pub fn catppuccin_mocha() -> Self {
-        let rosewater = 0xf5e0dc;
-        let pink = 0xf5c2e7;
-        let mauve = 0xcba6f7;
-        let red = 0xf38ba8;
-        let peach = 0xfab387;
-        let yellow = 0xf9e2af;
-        let green = 0xa6e3a1;
-        let teal = 0x94e2d5;
-        let sky = 0x89dceb;
-        let blue = 0x89b4fa;
-        let lavender = 0xb4befe;
-        let text = 0xcdd6f4;
-        let subtext1 = 0xbac2de;
-        let subtext0 = 0xa6adc8;
-        let overlay2 = 0x9399b2;
-        let overlay1 = 0x7f849c;
-        let surface2 = 0x585b70;
-        let surface1 = 0x45475a;
-        let surface0 = 0x313244;
-        let base = 0x1e1e2e;
-        let mantle = 0x181825;
-        let crust = 0x11111b;
+        Self::catppuccin(&MOCHA, false)
+    }
+
+    // an official Catppuccin palette mapped with its style guide, flamingo and sapphire have
+    // no slot yet
+    fn catppuccin(p: &Palette, light: bool) -> Self {
+        let c = |v: u32| -> Hsla { rgb(v).into() };
         // a color with an alpha byte
-        let with = |c: u32, a: u32| -> Hsla { rgba(c << 8 | a).into() };
+        let with = |v: u32, a: u32| -> Hsla { rgba(v << 8 | a).into() };
+        // the official terminal mapping swaps the grays on light flavors
+        let grays = if light {
+            [p.subtext1, p.surface2, p.subtext0, p.surface1]
+        } else {
+            [p.surface1, p.subtext1, p.surface2, p.subtext0]
+        };
         Self {
-            bg: rgb(base).into(),
-            panel_bg: rgb(mantle).into(),
-            border: rgb(surface0).into(),
-            fg: rgb(text).into(),
-            muted_fg: rgb(overlay1).into(),
-            accent: rgb(mauve).into(),
-            hover: rgb(surface0).into(),
-            tab_active: rgb(base).into(),
-            tab_inactive: rgb(crust).into(),
-            selection: with(overlay2, 0x40),
-            cursor: rgb(rosewater).into(),
-            find_match: with(yellow, 0x40),
-            find_match_active: with(yellow, 0x99),
-            bracket_match: with(mauve, 0x55),
-            git_modified: rgb(yellow).into(),
-            git_added: rgb(green).into(),
-            git_deleted: rgb(red).into(),
-            git_conflict: rgb(peach).into(),
-            diff_added_bg: with(green, 0x1f),
-            diff_removed_bg: with(red, 0x1f),
-            diff_added_word: with(green, 0x55),
-            diff_removed_word: with(red, 0x66),
-            conflict_ours_bg: with(blue, 0x26),
-            conflict_theirs_bg: with(mauve, 0x26),
-            diag_error: rgb(red).into(),
-            diag_warning: rgb(yellow).into(),
-            diag_info: rgb(sky).into(),
-            diag_hint: rgb(overlay1).into(),
-            inlay_hint_fg: rgb(overlay1).into(),
-            inlay_hint_bg: with(surface0, 0x80),
-            popover_bg: rgb(mantle).into(),
-            popover_border: rgb(surface1).into(),
-            graph_lanes: palette8([blue, green, yellow, mauve, teal, red, peach, pink]),
+            bg: c(p.base),
+            panel_bg: c(p.mantle),
+            border: c(p.surface0),
+            fg: c(p.text),
+            muted_fg: c(p.overlay1),
+            accent: c(p.mauve),
+            hover: c(p.surface0),
+            tab_active: c(p.base),
+            tab_inactive: c(p.crust),
+            selection: with(p.overlay2, 0x40),
+            cursor: c(p.rosewater),
+            find_match: with(p.yellow, 0x40),
+            find_match_active: with(p.yellow, 0x99),
+            bracket_match: with(p.mauve, 0x55),
+            git_modified: c(p.yellow),
+            git_added: c(p.green),
+            git_deleted: c(p.red),
+            git_conflict: c(p.peach),
+            diff_added_bg: with(p.green, 0x1f),
+            diff_removed_bg: with(p.red, 0x1f),
+            diff_added_word: with(p.green, 0x55),
+            diff_removed_word: with(p.red, 0x66),
+            conflict_ours_bg: with(p.blue, 0x26),
+            conflict_theirs_bg: with(p.mauve, 0x26),
+            diag_error: c(p.red),
+            diag_warning: c(p.yellow),
+            diag_info: c(p.sky),
+            diag_hint: c(p.overlay1),
+            inlay_hint_fg: c(p.overlay1),
+            inlay_hint_bg: with(p.surface0, 0x80),
+            popover_bg: c(p.mantle),
+            popover_border: c(p.surface1),
+            graph_lanes: palette8([
+                p.blue, p.green, p.yellow, p.mauve, p.teal, p.red, p.peach, p.pink,
+            ]),
             ansi: palette([
-                surface1, red, green, yellow, blue, pink, teal, subtext1, surface2, red, green,
-                yellow, blue, pink, teal, subtext0,
+                grays[0], p.red, p.green, p.yellow, p.blue, p.pink, p.teal, grays[1], grays[2],
+                p.red, p.green, p.yellow, p.blue, p.pink, p.teal, grays[3],
             ]),
             syntax: Syntax {
-                keyword: rgb(mauve).into(),
-                string: rgb(green).into(),
-                comment: rgb(overlay2).into(),
-                function: rgb(blue).into(),
-                r#type: rgb(yellow).into(),
-                number: rgb(peach).into(),
-                constant: rgb(peach).into(),
-                variable: rgb(text).into(),
-                property: rgb(lavender).into(),
-                operator: rgb(sky).into(),
-                punctuation: rgb(overlay2).into(),
-                attribute: rgb(yellow).into(),
-                tag: rgb(mauve).into(),
+                keyword: c(p.mauve),
+                string: c(p.green),
+                comment: c(p.overlay2),
+                function: c(p.blue),
+                r#type: c(p.yellow),
+                number: c(p.peach),
+                constant: c(p.peach),
+                variable: c(p.text),
+                property: c(p.lavender),
+                operator: c(p.sky),
+                punctuation: c(p.overlay2),
+                attribute: c(p.yellow),
+                tag: c(p.mauve),
+                parameter: c(p.maroon),
+                italic_comments: true,
             },
         }
     }
@@ -347,6 +403,8 @@ impl Theme {
                 punctuation: rgb(0x9da5b4).into(),
                 attribute: rgb(0xd19a66).into(),
                 tag: rgb(0xe06c75).into(),
+                parameter: rgb(0xe9967a).into(),
+                italic_comments: false,
             },
         }
     }
@@ -407,13 +465,24 @@ impl Theme {
                 punctuation: rgb(0x696c77).into(),
                 attribute: rgb(0x986801).into(),
                 tag: rgb(0xe45649).into(),
+                parameter: rgb(0xb5523b).into(),
+                italic_comments: false,
             },
         }
     }
 }
 
 impl Syntax {
-    fn set_color(&mut self, key: &str, color: Hsla) {
+    fn set_value(&mut self, key: &str, value: &toml::Value) {
+        if key == "italic_comments" {
+            if let Some(flag) = value.as_bool() {
+                self.italic_comments = flag;
+            }
+            return;
+        }
+        let Some(color) = value.as_str().and_then(parse_color) else {
+            return;
+        };
         let slot = match key {
             "keyword" => &mut self.keyword,
             "string" => &mut self.string,
@@ -428,11 +497,143 @@ impl Syntax {
             "punctuation" => &mut self.punctuation,
             "attribute" => &mut self.attribute,
             "tag" => &mut self.tag,
+            "parameter" => &mut self.parameter,
             _ => return,
         };
         *slot = color;
     }
 }
+
+// the colors of an official Catppuccin flavor
+struct Palette {
+    rosewater: u32,
+    pink: u32,
+    mauve: u32,
+    red: u32,
+    maroon: u32,
+    peach: u32,
+    yellow: u32,
+    green: u32,
+    teal: u32,
+    sky: u32,
+    blue: u32,
+    lavender: u32,
+    text: u32,
+    subtext1: u32,
+    subtext0: u32,
+    overlay2: u32,
+    overlay1: u32,
+    surface2: u32,
+    surface1: u32,
+    surface0: u32,
+    base: u32,
+    mantle: u32,
+    crust: u32,
+}
+
+const LATTE: Palette = Palette {
+    rosewater: 0xdc8a78,
+    pink: 0xea76cb,
+    mauve: 0x8839ef,
+    red: 0xd20f39,
+    maroon: 0xe64553,
+    peach: 0xfe640b,
+    yellow: 0xdf8e1d,
+    green: 0x40a02b,
+    teal: 0x179299,
+    sky: 0x04a5e5,
+    blue: 0x1e66f5,
+    lavender: 0x7287fd,
+    text: 0x4c4f69,
+    subtext1: 0x5c5f77,
+    subtext0: 0x6c6f85,
+    overlay2: 0x7c7f93,
+    overlay1: 0x8c8fa1,
+    surface2: 0xacb0be,
+    surface1: 0xbcc0cc,
+    surface0: 0xccd0da,
+    base: 0xeff1f5,
+    mantle: 0xe6e9ef,
+    crust: 0xdce0e8,
+};
+
+const FRAPPE: Palette = Palette {
+    rosewater: 0xf2d5cf,
+    pink: 0xf4b8e4,
+    mauve: 0xca9ee6,
+    red: 0xe78284,
+    maroon: 0xea999c,
+    peach: 0xef9f76,
+    yellow: 0xe5c890,
+    green: 0xa6d189,
+    teal: 0x81c8be,
+    sky: 0x99d1db,
+    blue: 0x8caaee,
+    lavender: 0xbabbf1,
+    text: 0xc6d0f5,
+    subtext1: 0xb5bfe2,
+    subtext0: 0xa5adce,
+    overlay2: 0x949cbb,
+    overlay1: 0x838ba7,
+    surface2: 0x626880,
+    surface1: 0x51576d,
+    surface0: 0x414559,
+    base: 0x303446,
+    mantle: 0x292c3c,
+    crust: 0x232634,
+};
+
+const MACCHIATO: Palette = Palette {
+    rosewater: 0xf4dbd6,
+    pink: 0xf5bde6,
+    mauve: 0xc6a0f6,
+    red: 0xed8796,
+    maroon: 0xee99a0,
+    peach: 0xf5a97f,
+    yellow: 0xeed49f,
+    green: 0xa6da95,
+    teal: 0x8bd5ca,
+    sky: 0x91d7e3,
+    blue: 0x8aadf4,
+    lavender: 0xb7bdf8,
+    text: 0xcad3f5,
+    subtext1: 0xb8c0e0,
+    subtext0: 0xa5adcb,
+    overlay2: 0x939ab7,
+    overlay1: 0x8087a2,
+    surface2: 0x5b6078,
+    surface1: 0x494d64,
+    surface0: 0x363a4f,
+    base: 0x24273a,
+    mantle: 0x1e2030,
+    crust: 0x181926,
+};
+
+const MOCHA: Palette = Palette {
+    rosewater: 0xf5e0dc,
+    pink: 0xf5c2e7,
+    mauve: 0xcba6f7,
+    red: 0xf38ba8,
+    maroon: 0xeba0ac,
+    peach: 0xfab387,
+    yellow: 0xf9e2af,
+    green: 0xa6e3a1,
+    teal: 0x94e2d5,
+    sky: 0x89dceb,
+    blue: 0x89b4fa,
+    lavender: 0xb4befe,
+    text: 0xcdd6f4,
+    subtext1: 0xbac2de,
+    subtext0: 0xa6adc8,
+    overlay2: 0x9399b2,
+    overlay1: 0x7f849c,
+    surface2: 0x585b70,
+    surface1: 0x45475a,
+    surface0: 0x313244,
+    base: 0x1e1e2e,
+    mantle: 0x181825,
+    crust: 0x11111b,
+};
 
 #[cfg(test)]
 mod tests {
@@ -500,5 +701,43 @@ mod tests {
         assert_eq!(theme.bg, Theme::light().bg);
         assert_eq!(theme.fg, Theme::light().fg);
         assert_eq!(Theme::from_toml("not [valid").bg, Theme::dark().bg);
+    }
+
+    #[test]
+    fn catppuccin_flavors_use_the_official_palettes() {
+        let latte = Theme::by_name("catppuccin-latte");
+        assert_eq!(latte.bg, rgb(0xeff1f5).into());
+        assert_eq!(latte.syntax.keyword, rgb(0x8839ef).into());
+        // light flavors swap the terminal grays
+        assert_eq!(latte.ansi[0], rgb(0x5c5f77).into());
+        assert_eq!(Theme::by_name("catppuccin-frappe").bg, rgb(0x303446).into());
+        assert_eq!(Theme::by_name("catppuccin-macchiato").tab_inactive, rgb(0x181926).into());
+        let mocha = Theme::by_name("catppuccin-mocha");
+        assert_eq!(mocha.syntax.parameter, rgb(0xeba0ac).into());
+        assert!(mocha.syntax.italic_comments && !Theme::dark().syntax.italic_comments);
+        for (name, _) in BUILTIN_THEMES {
+            assert!(Theme::load(name).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn theme_files_can_set_the_new_slots_and_any_base() {
+        let theme = Theme::parse(
+            "base = \"catppuccin-latte\"\n[syntax]\nparameter = \"#010203\"\nitalic_comments = false",
+        )
+        .unwrap();
+        assert_eq!(theme.bg, Theme::by_name("catppuccin-latte").bg);
+        assert_eq!(theme.syntax.parameter, rgb(0x010203).into());
+        assert!(!theme.syntax.italic_comments);
+        assert!(Theme::parse("not [valid").is_err());
+    }
+
+    #[test]
+    fn unknown_names_are_an_error_for_load_only() {
+        assert!(Theme::load("no-such-theme-here").is_err());
+        let names = Theme::names();
+        assert_eq!(names[0], DEFAULT_THEME);
+        assert_eq!(Theme::label("catppuccin-frappe"), "Catppuccin Frapp\u{e9}");
+        assert_eq!(Theme::label("mine"), "mine");
     }
 }

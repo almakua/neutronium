@@ -23,6 +23,7 @@ tree-sitter-go = "0.25"
 tree-sitter-bash = "0.25"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
+toml_edit = "0.22"
 theme = { path = "crates/theme" }
 editor = { path = "crates/editor" }
 workspace = { path = "crates/workspace" }
@@ -47,3 +48,10 @@ grep-matcher = "0.1"
 search = { path = "crates/search" }
 search_ui = { path = "crates/search_ui" }
 lsp = { path = "crates/lsp" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

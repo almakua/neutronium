@@ -46,6 +46,24 @@ impl Item for TestItem {
     fn is_terminal(&self) -> bool {
         self.terminal
     }
+
+    fn saved(&self, _: &gpui::App) -> Option<crate::SavedItem> {
+        if self.name == "volatile" {
+            return None;
+        }
+        Some(if self.terminal {
+            crate::SavedItem::Terminal {
+                cwd: PathBuf::from("/t"),
+            }
+        } else {
+            crate::SavedItem::Editor {
+                path: PathBuf::from(format!("/t/{}", self.name)),
+                line: 1,
+                col: 1,
+                top: 0,
+            }
+        })
+    }
 }
 
 impl Focusable for TestItem {
@@ -358,4 +376,96 @@ fn dragging_a_tab_onto_another_pane_edge_splits(cx: &mut TestAppContext) {
     );
     assert_eq!(titles(&ws, ids[0], cx), ["b.rs"]);
     assert_eq!(titles(&ws, ids[1], cx), ["a.rs"]);
+}
+
+// a second workspace in the same window
+fn another(cx: &mut Cx) -> Entity<Workspace> {
+    let factory: ItemFactory =
+        Rc::new(|_, cx| Box::new(cx.new(|cx| TestItem::new("untitled", false, cx))));
+    cx.update(|window, cx| cx.new(|cx| Workspace::new(factory, window, cx)))
+}
+
+// the tabs of a saved pane as test items named after their path
+fn rebuild(saved: &crate::SavedLayout, skip: &str, cx: &mut Cx) -> Vec<Vec<Option<Box<dyn ItemHandle>>>> {
+    saved
+        .items()
+        .map(|items| {
+            items
+                .iter()
+                .map(|saved| match saved {
+                    crate::SavedItem::Editor { path, .. } => {
+                        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                        (name != skip).then(|| item(&name, false, cx))
+                    }
+                    _ => Some(item("term", true, cx)),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn a_snapshot_restores_panes_ratios_tabs_and_the_active_one(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    open(&ws, "a.rs", Open::Tab, cx);
+    open(&ws, "b.rs", Open::Preview, cx);
+    open(&ws, "volatile", Open::Tab, cx);
+    terminal(&ws, cx);
+    let c = item("c.rs", false, cx);
+    ws.update_in(cx, |ws, window, cx| ws.split_item(c, Axis::Vertical, window, cx));
+    // select the first tab of the first pane again
+    let ids = panes(&ws, cx);
+    ws.update_in(cx, |ws, window, cx| ws.activate_tab(ids[0], 0, window, cx));
+    ws.update_in(cx, |ws, _, _| ws.layout.tree.set_ratio(&[], 0.3));
+
+    let saved = ws.read_with(cx, |ws, cx| ws.snapshot(cx));
+    // the volatile tab is not part of it, the preview flag is
+    assert_eq!(saved.panes[0].items.len(), 2);
+    assert_eq!(saved.panes[0].preview, Some(1));
+    assert_eq!(saved.active, 0);
+    let text = serde_json::to_string(&saved).unwrap();
+    let saved: crate::SavedLayout = serde_json::from_str(&text).unwrap();
+
+    let fresh = another(cx);
+    let handles = rebuild(&saved, "none", cx);
+    assert!(fresh.update_in(cx, |ws, window, cx| ws.restore(&saved, handles, window, cx)));
+    let ids = panes(&fresh, cx);
+    assert_eq!(ids.len(), 3);
+    assert_eq!(titles(&fresh, ids[0], cx), ["a.rs", "b.rs"]);
+    assert_eq!(titles(&fresh, ids[1], cx), ["term"]);
+    assert_eq!(titles(&fresh, ids[2], cx), ["c.rs"]);
+    assert_eq!(fresh.read_with(cx, |ws, _| ws.preview_ix(ids[0])), Some(1));
+    assert_eq!(fresh.read_with(cx, |ws, _| ws.pane_active_ix(ids[0])), Some(0));
+    assert_eq!(fresh.read_with(cx, |ws, _| ws.active_pane()), ids[0]);
+    let again = fresh.read_with(cx, |ws, cx| ws.snapshot(cx));
+    assert_eq!(again, saved);
+    // a workspace that already shows something refuses a restore
+    let handles = rebuild(&saved, "none", cx);
+    assert!(!fresh.update_in(cx, |ws, window, cx| ws.restore(&saved, handles, window, cx)));
+}
+
+#[gpui::test]
+fn tabs_that_fail_to_restore_are_skipped_and_empty_panes_dropped(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    open(&ws, "a.rs", Open::Tab, cx);
+    open(&ws, "b.rs", Open::Tab, cx);
+    let c = item("c.rs", false, cx);
+    ws.update_in(cx, |ws, window, cx| ws.split_item(c, Axis::Horizontal, window, cx));
+    let ids = panes(&ws, cx);
+    ws.update_in(cx, |ws, window, cx| ws.activate_tab(ids[0], 0, window, cx));
+    let saved = ws.read_with(cx, |ws, cx| ws.snapshot(cx));
+
+    let fresh = another(cx);
+    // a.rs is the active tab and is gone, the next one takes over
+    let handles = rebuild(&saved, "a.rs", cx);
+    assert!(fresh.update_in(cx, |ws, window, cx| ws.restore(&saved, handles, window, cx)));
+    let ids = panes(&fresh, cx);
+    assert_eq!(titles(&fresh, ids[0], cx), ["b.rs"]);
+    assert_eq!(fresh.read_with(cx, |ws, _| ws.pane_active_ix(ids[0])), Some(0));
+
+    // a pane left without tabs disappears
+    let fresh = another(cx);
+    let handles = rebuild(&saved, "c.rs", cx);
+    assert!(fresh.update_in(cx, |ws, window, cx| ws.restore(&saved, handles, window, cx)));
+    assert_eq!(panes(&fresh, cx).len(), 1);
 }

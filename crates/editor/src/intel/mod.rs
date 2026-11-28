@@ -34,6 +34,13 @@ pub(crate) use runs::{byte_offsets, hint_cols_before, insert_hints};
 use gpui::{App, Entity};
 
 // the store of this app, absent when language servers are not set up (tests)
+// tells the language servers that config.toml changed
+pub fn config_changed(cx: &mut App) {
+    if let Some(store) = store(cx) {
+        store.update(cx, |store, cx| store.config_changed(cx));
+    }
+}
+
 pub fn store(cx: &App) -> Option<Entity<LspStore>> {
     LspStore::try_global(cx)
 }

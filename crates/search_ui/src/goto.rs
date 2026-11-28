@@ -71,7 +71,7 @@ impl GoToLine {
                     cx.emit(GotoEvent::Go { line, col });
                 }
             }
-            ModalEvent::Chip => {}
+            ModalEvent::Chip | ModalEvent::Selected(_) => {}
             ModalEvent::Dismiss => cx.emit(GotoEvent::Dismiss),
         }
     }

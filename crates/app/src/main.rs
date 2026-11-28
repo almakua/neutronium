@@ -1,4 +1,8 @@
+mod keymap;
+mod reload;
 mod root;
+mod session;
+mod settings;
 mod state;
 
 use std::{
@@ -38,7 +42,11 @@ actions!(
         ShowHistory,
         FileHistory,
         NewTerminal,
-        NewTerminalTab
+        NewTerminalTab,
+        OpenSettings,
+        OpenKeymapFile,
+        OpenConfigFile,
+        SelectTheme
     ]
 );
 
@@ -80,6 +88,7 @@ fn main() {
     };
 
     let (tx, rx) = unbounded::<IpcMessage>();
+    let url_tx = tx.clone();
     if let Some(listener) = listener {
         ipc::serve(listener, move |request| {
             let (reply, answer) = mpsc::channel();
@@ -92,65 +101,98 @@ fn main() {
         });
     }
 
-    Application::new()
-        .with_assets(files::Assets)
-        .run(move |cx: &mut App| {
-            let config = Config::load();
-            cx.set_global(State::load());
-            cx.set_global(Theme::by_name(&config.theme));
-            cx.set_global(config);
-            editor::init(cx);
-            editor::init_lsp(cx);
-            files::init(cx);
-            git_ui::init(cx);
-            search_ui::init(cx);
-            bind_keys(cx);
-            // after the app keys, so its cmd-k wins over the cmd-k chords
-            terminal::init(cx);
+    let app = Application::new().with_assets(files::Assets);
+    // files opened from Finder
+    app.on_open_urls(move |urls| {
+        let paths: Vec<PathSpec> = urls
+            .iter()
+            .filter_map(|url| file_url_path(url))
+            .map(|path| PathSpec::from_arg(&path, Path::new("/")))
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let (reply, _answer) = mpsc::channel();
+        let request = Request::Open {
+            paths,
+            mode: Mode::Tab,
+            origin: None,
+            wait: false,
+        };
+        let _ = url_tx.unbounded_send(IpcMessage { request, reply });
+    });
+    app.run(move |cx: &mut App| {
+        let config = Config::load();
+        cx.set_global(State::load());
+        cx.set_global(Theme::by_name(&config.theme));
+        cx.set_global(config);
+        editor::init(cx);
+        editor::init_lsp(cx);
+        files::init(cx);
+        git_ui::init(cx);
+        search_ui::init(cx);
+        bind_keys(cx);
+        // after the app keys, so its cmd-k wins over the cmd-k chords
+        terminal::init(cx);
+        // every binding is registered, so this is the table user entries merge over
+        keymap::snapshot_defaults(cx);
+        reload::start(cx);
 
-            cx.on_window_closed(|cx| {
-                if cx.windows().is_empty() {
-                    cx.quit();
+        cx.on_window_closed(|cx| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let quit_socket = socket.clone();
+        cx.on_app_quit(move |cx| {
+            // windows are still alive here, so their sessions can be written
+            for window in cx.windows() {
+                if let Some(window) = window.downcast::<Root>() {
+                    window
+                        .update(cx, |root, _, cx| root.save_session_now(cx))
+                        .ok();
                 }
-            })
-            .detach();
-            let quit_socket = socket.clone();
-            cx.on_app_quit(move |_| {
-                let _ = std::fs::remove_file(&quit_socket);
-                async {}
-            })
-            .detach();
-            cx.set_menus(vec![Menu {
-                name: "Neutronium".into(),
-                items: vec![MenuItem::action("Quit Neutronium", Quit)],
-            }]);
+            }
+            let _ = std::fs::remove_file(&quit_socket);
+            async {}
+        })
+        .detach();
+        cx.set_menus(vec![Menu {
+            name: "Neutronium".into(),
+            items: vec![
+                MenuItem::action("Settings...", OpenSettings),
+                MenuItem::separator(),
+                MenuItem::action("Quit Neutronium", Quit),
+            ],
+        }]);
 
-            let (folder, files) = split_args(specs);
-            let had_args = folder.is_some() || !files.is_empty();
-            let folder = folder
-                .or_else(|| {
-                    files
-                        .first()
-                        .and_then(|f| state::root_for_file(Path::new(&f.path)))
-                })
-                .or_else(|| {
-                    // no arguments: come back to the last root if it still exists
-                    state::current(cx)
-                        .last_root
-                        .filter(|root| !had_args && root.is_dir())
-                });
-            let factory: ItemFactory = Rc::new(|_, cx| Box::new(editor::Editor::empty(cx)));
-            let first = open_window(cx, folder, files, factory.clone());
-            cx.spawn(async move |cx| {
-                let mut rx = rx;
-                while let Some(message) = rx.next().await {
-                    cx.update(|cx| route(message, &factory, cx)).ok();
-                }
+        let (folder, files) = split_args(specs);
+        let had_args = folder.is_some() || !files.is_empty();
+        let folder = folder
+            .or_else(|| {
+                files
+                    .first()
+                    .and_then(|f| state::root_for_file(Path::new(&f.path)))
             })
-            .detach();
-            let _ = first;
-            cx.activate(true);
-        });
+            .or_else(|| {
+                // no arguments: come back to the last root if it still exists
+                state::current(cx)
+                    .last_root
+                    .filter(|root| !had_args && root.is_dir())
+            });
+        let factory: ItemFactory = Rc::new(|_, cx| Box::new(editor::Editor::empty(cx)));
+        let first = open_window(cx, folder, files, factory.clone());
+        cx.spawn(async move |cx| {
+            let mut rx = rx;
+            while let Some(message) = rx.next().await {
+                cx.update(|cx| route(message, &factory, cx)).ok();
+            }
+        })
+        .detach();
+        let _ = first;
+        cx.activate(true);
+    });
 }
 
 fn open_window(
@@ -236,9 +278,38 @@ fn split_args(specs: Vec<PathSpec>) -> (Option<PathBuf>, Vec<PathSpec>) {
     (folder, files)
 }
 
+// `file:///a%20b/c.rs` as `/a b/c.rs`, other schemes are not files
+fn file_url_path(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("file://")?;
+    let path = rest.find('/').map_or(rest, |ix| &rest[ix..]);
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match (
+            bytes[i],
+            bytes.get(i + 1).and_then(|b| hex(*b)),
+            bytes.get(i + 2).and_then(|b| hex(*b)),
+        ) {
+            (b'%', Some(hi), Some(lo)) => {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+            }
+            (byte, _, _) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-,", OpenSettings, None),
+        KeyBinding::new("cmd-k cmd-t", SelectTheme, None),
         KeyBinding::new("cmd-o", OpenFile, None),
         KeyBinding::new("cmd-shift-o", OpenFolder, None),
         KeyBinding::new("cmd-b", ToggleSidebar, None),
@@ -268,7 +339,21 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-alt-up", FocusPaneUp, None),
         KeyBinding::new("cmd-alt-down", FocusPaneDown, None),
     ]);
-    cx.bind_keys((1..=9).map(|n| {
-        KeyBinding::new(&format!("cmd-{n}"), ActivateTab(n - 1), None)
-    }));
+    cx.bind_keys((1..=9).map(|n| KeyBinding::new(&format!("cmd-{n}"), ActivateTab(n - 1), None)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_urls_become_paths() {
+        assert_eq!(file_url_path("file:///a/b.rs").as_deref(), Some("/a/b.rs"));
+        assert_eq!(
+            file_url_path("file:///a%20b/%C3%A8.rs").as_deref(),
+            Some("/a b/\u{e8}.rs")
+        );
+        assert_eq!(file_url_path("file://localhost/x").as_deref(), Some("/x"));
+        assert_eq!(file_url_path("https://x.org/a"), None);
+    }
 }

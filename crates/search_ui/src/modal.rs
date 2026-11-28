@@ -46,6 +46,8 @@ pub enum ModalEvent {
     Accept { index: usize, secondary: bool },
     // the small chip next to the input was clicked
     Chip,
+    // the selection moved with the keyboard
+    Selected(usize),
     Dismiss,
 }
 
@@ -126,7 +128,7 @@ impl Modal {
         cx.notify();
     }
 
-    fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+    pub(crate) fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         if self.rows.is_empty() {
             return;
         }
@@ -136,6 +138,14 @@ impl Modal {
         } else {
             self.selected.saturating_sub(1)
         };
+        crate::ui::reveal_row(&self.scroll, self.selected, ROW_HEIGHT);
+        cx.emit(ModalEvent::Selected(self.selected));
+        cx.notify();
+    }
+
+    // moves the selection without telling anyone
+    pub fn set_selected(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.selected = index.min(self.rows.len().saturating_sub(1));
         crate::ui::reveal_row(&self.scroll, self.selected, ROW_HEIGHT);
         cx.notify();
     }

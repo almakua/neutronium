@@ -162,6 +162,8 @@ pub struct DiffView {
     // longest line and the width left for code, from the last render
     max_scroll: Pixels,
     _subscription: Subscription,
+    // syntax colors are baked into the loaded lines, so a new theme loads them again
+    _theme_subscription: Subscription,
 }
 
 impl DiffView {
@@ -180,7 +182,7 @@ impl DiffView {
         let subscription = cx.subscribe(&model, |this, _, event: &GitEvent, cx| match event {
             GitEvent::Changed => {
                 // a commit diff never changes
-                if !matches!(this.mode, DiffMode::Commit(_)) {
+                if !matches!(this.mode, DiffMode::Commit(_)) || this.loaded.is_none() {
                     this.reload(cx);
                 }
             }
@@ -204,9 +206,30 @@ impl DiffView {
             bounds: Rc::default(),
             max_scroll: px(0.),
             _subscription: subscription,
+            _theme_subscription: cx.observe_global::<Theme>(|this, cx| this.reload(cx)),
         };
         this.reload(cx);
         this
+    }
+
+    // the text a session keeps for a mode
+    pub fn mode_text(mode: DiffMode) -> String {
+        match mode {
+            DiffMode::Unstaged => "unstaged".into(),
+            DiffMode::Staged => "staged".into(),
+            DiffMode::Commit(oid) => format!("commit:{oid}"),
+        }
+    }
+
+    pub fn mode_from_text(text: &str) -> Option<DiffMode> {
+        match text {
+            "unstaged" => Some(DiffMode::Unstaged),
+            "staged" => Some(DiffMode::Staged),
+            other => other
+                .strip_prefix("commit:")
+                .and_then(|oid| git::Oid::from_str(oid).ok())
+                .map(DiffMode::Commit),
+        }
     }
 
     pub fn key(path: &Path, mode: DiffMode) -> String {
@@ -217,7 +240,17 @@ impl DiffView {
         let Some(workdir) = self.model.read(cx).workdir().map(Path::to_path_buf) else {
             return;
         };
-        let (rel, mode, path) = (self.rel.clone(), self.mode, self.path.clone());
+        let (mode, path) = (self.mode, self.path.clone());
+        // the model may have learned its workdir after this view was made
+        let rel = path
+            .strip_prefix(&workdir)
+            .map_or_else(|_| self.rel.clone(), Path::to_path_buf);
+        if rel.is_absolute() {
+            self.error = Some("The file is outside the repository".into());
+            cx.notify();
+            return;
+        }
+        self.rel = rel.clone();
         let colors = cx.global::<Theme>().syntax.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
@@ -260,6 +293,10 @@ impl DiffView {
                             this.words.clear();
                             this.expanded.clear();
                             this.current = None;
+                        } else if let Some(shown) = this.loaded.as_mut() {
+                            // same text, but a new theme means new colors
+                            shown.old_styles = loaded.old_styles;
+                            shown.new_styles = loaded.new_styles;
                         }
                         this.error = None;
                     }
@@ -765,6 +802,13 @@ impl Item for DiffView {
         self.path.parent().map(Path::to_path_buf)
     }
 
+    fn saved(&self, _: &App) -> Option<workspace::SavedItem> {
+        Some(workspace::SavedItem::Diff {
+            path: self.path.clone(),
+            mode: Self::mode_text(self.mode),
+        })
+    }
+
     fn duplicate(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Self>> {
         let (model, path, mode) = (self.model.clone(), self.path.clone(), self.mode);
         Some(cx.new(|cx| DiffView::new(model, path, mode, cx)))
@@ -955,6 +999,21 @@ mod tests {
         let ranges = line_ranges(text);
         assert_eq!(ranges, vec![0..2, 3..3, 4..6]);
         assert_eq!(&text[ranges[2].clone()], "cd");
+    }
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::*;
+
+    #[test]
+    fn modes_survive_a_session() {
+        let oid = git::Oid::from_str("0123456789abcdef0123456789abcdef01234567").unwrap();
+        for mode in [DiffMode::Unstaged, DiffMode::Staged, DiffMode::Commit(oid)] {
+            assert_eq!(DiffView::mode_from_text(&DiffView::mode_text(mode)), Some(mode));
+        }
+        assert_eq!(DiffView::mode_from_text("commit:nope"), None);
+        assert_eq!(DiffView::mode_from_text("other"), None);
     }
 }
 
