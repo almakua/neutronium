@@ -270,6 +270,10 @@ impl Repo {
     }
 
     fn index_blob(&self, path: &Path) -> Option<Vec<u8>> {
+        // git2 panics on a path that is not relative to the workdir
+        if path.is_absolute() {
+            return None;
+        }
         let mut index = self.repo.index().ok()?;
         // the index may have been rewritten by the git command line since it was loaded
         index.read(false).ok()?;
