@@ -52,8 +52,10 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
     Ok(parsed)
 }
 
+// the app next to this binary, following the symlink `neu --install` makes
 fn neutronium_binary() -> PathBuf {
     env::current_exe()
+        .and_then(|exe| exe.canonicalize())
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("neutronium")))
         .filter(|path| path.exists())
