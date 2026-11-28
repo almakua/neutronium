@@ -1,0 +1,9 @@
+# neutronium shell integration, runs the user's own file first
+if [[ -n "$NEUTRONIUM_USER_ZDOTDIR" ]]; then
+  NEUTRONIUM_ZDOTDIR=$ZDOTDIR
+  ZDOTDIR=$NEUTRONIUM_USER_ZDOTDIR
+  [[ -f $ZDOTDIR/.zprofile ]] && source "$ZDOTDIR/.zprofile"
+  NEUTRONIUM_USER_ZDOTDIR=$ZDOTDIR
+  ZDOTDIR=$NEUTRONIUM_ZDOTDIR
+  unset NEUTRONIUM_ZDOTDIR
+fi

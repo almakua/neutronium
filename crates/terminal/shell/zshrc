@@ -1,0 +1,25 @@
+# neutronium shell integration, runs the user's own file first
+if [[ -n "$NEUTRONIUM_USER_ZDOTDIR" ]]; then
+  ZDOTDIR=$NEUTRONIUM_USER_ZDOTDIR
+  [[ -f $ZDOTDIR/.zshrc ]] && source "$ZDOTDIR/.zshrc"
+  # from here on zsh reads the user's own .zlogin and friends
+  ZDOTDIR=$NEUTRONIUM_USER_ZDOTDIR
+  unset NEUTRONIUM_USER_ZDOTDIR
+fi
+
+# report the working directory with OSC 7 on every directory change
+__neutronium_osc7() {
+  emulate -L zsh
+  local LC_ALL=C c out i
+  for (( i = 1; i <= ${#PWD}; i++ )); do
+    c=${PWD[i]}
+    case $c in
+      [a-zA-Z0-9/._~-]) out+=$c ;;
+      *) out+=$(printf '%%%02X' "'$c") ;;
+    esac
+  done
+  printf '\e]7;file://%s%s\a' "${HOST}" "$out"
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook chpwd __neutronium_osc7
+__neutronium_osc7

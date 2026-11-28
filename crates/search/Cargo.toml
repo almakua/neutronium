@@ -1,0 +1,12 @@
+[package]
+name = "search"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ignore.workspace = true
+regex.workspace = true
+nucleo-matcher.workspace = true
+grep-searcher.workspace = true
+grep-regex.workspace = true
+grep-matcher.workspace = true

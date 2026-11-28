@@ -1,0 +1,1120 @@
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+use gpui::{
+    Action, AnyElement, App, Bounds, Context, DragMoveEvent, EntityId, EventEmitter, ExternalPaths,
+    FocusHandle, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, Point, PromptLevel, Render, ScrollHandle, SharedString, Styled,
+    Subscription, Window, actions, canvas, div, prelude::*, px, relative,
+};
+use theme::Theme;
+
+use crate::{
+    DraggedPaths,
+    item::{DiskState, ItemHandle},
+    layout::{DropZone, Layout},
+    split_tree::{Axis, Direction, PaneId, Side, SplitPath, SplitTree},
+};
+
+actions!(
+    workspace,
+    [
+        NewFile,
+        NewTab,
+        CloseTab,
+        NextTab,
+        PrevTab,
+        SplitRight,
+        SplitDown,
+        FocusPaneLeft,
+        FocusPaneRight,
+        FocusPaneUp,
+        FocusPaneDown
+    ]
+);
+
+// selects the tab at a 0 based index of the active pane
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = workspace, no_json)]
+pub struct ActivateTab(pub usize);
+
+// what the workspace asks its owner to do
+pub enum WorkspaceEvent {
+    // paths dropped on a pane that did not take them, the pane is focused
+    OpenPaths {
+        paths: Vec<PathBuf>,
+        pane: PaneId,
+        zone: DropZone,
+    },
+    // a split was asked while a terminal is active, the owner starts a new one next to it
+    SplitTerminal(Axis),
+}
+
+impl EventEmitter<WorkspaceEvent> for Workspace {}
+
+// builds the item shown in new tabs and new splits
+pub type ItemFactory = Rc<dyn Fn(&mut Window, &mut App) -> Box<dyn ItemHandle>>;
+
+// how a file lands in the panes
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Open {
+    // a tab that the next preview replaces
+    Preview,
+    Tab,
+    // a new pane to the right of the target
+    Split,
+}
+
+pub(crate) struct PaneItem {
+    pub handle: Box<dyn ItemHandle>,
+    _subscription: Subscription,
+}
+
+// payload of a tab drag
+#[derive(Clone)]
+pub(crate) struct DraggedTab {
+    pub item: EntityId,
+}
+
+pub(crate) struct TabDragPreview {
+    title: SharedString,
+}
+
+impl TabDragPreview {
+    pub fn new(title: SharedString) -> Self {
+        Self { title }
+    }
+}
+
+impl Render for TabDragPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>().clone();
+        div()
+            .px_3()
+            .py_1()
+            .rounded(px(4.))
+            .bg(theme.tab_active)
+            .border_1()
+            .border_color(theme.border)
+            .text_sm()
+            .text_color(theme.fg)
+            .child(self.title.clone())
+    }
+}
+
+// what the pointer is aiming at during a drag, drawn as an indicator
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Hint {
+    // between tabs of a bar, `owner` is the element that reported it
+    Insert { pane: PaneId, ix: usize, owner: u64 },
+    Zone { pane: PaneId, zone: DropZone },
+}
+
+pub struct Workspace {
+    pub(crate) layout: Layout<PaneItem>,
+    factory: ItemFactory,
+    // split being dragged and the last painted bounds of every split
+    drag: Option<(SplitPath, Axis)>,
+    split_bounds: Rc<RefCell<HashMap<SplitPath, Bounds<Pixels>>>>,
+    tab_scrolls: RefCell<HashMap<PaneId, ScrollHandle>>,
+    // focus target while the only pane has no tabs
+    empty_focus: FocusHandle,
+    pub(crate) hint: Option<Hint>,
+}
+
+impl Workspace {
+    pub fn new(factory: ItemFactory, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let this = Self {
+            layout: Layout::new(),
+            factory,
+            drag: None,
+            split_bounds: Rc::default(),
+            tab_scrolls: RefCell::default(),
+            empty_focus: cx.focus_handle(),
+            hint: None,
+        };
+        window.focus(&this.empty_focus);
+        this
+    }
+
+    pub fn active_item(&self) -> Option<&dyn ItemHandle> {
+        self.layout.active_item().map(|i| i.handle.as_ref())
+    }
+
+    pub fn active_pane(&self) -> PaneId {
+        self.layout.active()
+    }
+
+    // panes in visual order
+    pub fn pane_ids(&self) -> Vec<PaneId> {
+        self.layout.pane_ids()
+    }
+
+    pub fn pane_titles(&self, pane: PaneId, cx: &App) -> Vec<String> {
+        self.layout.pane(pane).map_or_else(Vec::new, |p| {
+            p.items
+                .iter()
+                .map(|i| i.handle.title(cx).to_string())
+                .collect()
+        })
+    }
+
+    pub fn pane_active_ix(&self, pane: PaneId) -> Option<usize> {
+        self.layout.pane(pane).map(|p| p.active)
+    }
+
+    pub fn preview_ix(&self, pane: PaneId) -> Option<usize> {
+        self.layout.pane(pane)?.preview
+    }
+
+    pub fn pane_item(&self, pane: PaneId, ix: usize) -> Option<&dyn ItemHandle> {
+        Some(self.layout.pane(pane)?.items.get(ix)?.handle.as_ref())
+    }
+
+    pub fn tree(&self) -> &SplitTree {
+        &self.layout.tree
+    }
+
+    pub(crate) fn scroll_handle(&self, pane: PaneId) -> ScrollHandle {
+        self.tab_scrolls
+            .borrow_mut()
+            .entry(pane)
+            .or_default()
+            .clone()
+    }
+
+    fn make_item(
+        &self,
+        handle: Box<dyn ItemHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PaneItem {
+        let subscription = handle.observe(window, cx);
+        PaneItem {
+            handle,
+            _subscription: subscription,
+        }
+    }
+
+    // focus goes to the active tab of the active pane, or to the empty state
+    pub(crate) fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active_item() {
+            Some(item) => window.focus(&item.focus_handle(cx)),
+            None => window.focus(&self.empty_focus),
+        }
+    }
+
+    // shows the tab, `focus` also moves the keyboard focus into it
+    fn show_tab(
+        &mut self,
+        pane: PaneId,
+        ix: usize,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.layout.pane_mut(pane) else {
+            return;
+        };
+        state.active = ix.min(state.items.len().saturating_sub(1));
+        self.scroll_handle(pane).scroll_to_item(ix);
+        self.layout.set_active(pane);
+        if focus {
+            self.focus_active(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn activate_tab(
+        &mut self,
+        pane: PaneId,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_tab(pane, ix, true, window, cx);
+    }
+
+    // shows and focuses the tab already holding this file, `keep` makes a preview permanent
+    pub fn focus_path(
+        &mut self,
+        path: &Path,
+        keep: bool,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let found = self
+            .layout
+            .find(|item| item.handle.path(cx).as_deref() == Some(path));
+        self.reveal_found(found, keep, focus, window, cx)
+    }
+
+    // shows and focuses the tab whose item has this view key
+    pub fn focus_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let found = self
+            .layout
+            .find(|item| item.handle.view_key(cx).as_deref() == Some(key));
+        self.reveal_found(found, true, true, window, cx)
+    }
+
+    // shows and focuses the tab of the item with this origin id
+    pub fn focus_origin(
+        &mut self,
+        origin: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let found = self
+            .layout
+            .find(|item| item.handle.origin_id(cx) == Some(origin));
+        self.reveal_found(found, false, true, window, cx)
+    }
+
+    fn reveal_found(
+        &mut self,
+        found: Option<(PaneId, usize)>,
+        keep: bool,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((pane, ix)) = found else {
+            return false;
+        };
+        if keep && let Some(state) = self.layout.pane_mut(pane) {
+            state.keep_open(ix);
+        }
+        self.show_tab(pane, ix, focus, window, cx);
+        true
+    }
+
+    // true when a terminal with this origin id is open here
+    pub fn has_origin(&self, origin: u64, cx: &App) -> bool {
+        self.layout
+            .items()
+            .any(|(_, item)| item.handle.origin_id(cx) == Some(origin))
+    }
+
+    // an item was edited, so a preview tab holding it becomes a normal one
+    pub(crate) fn keep_open(&mut self, item: EntityId) {
+        let found = self.layout.find(|i| i.handle.item_id() == item);
+        if let Some((pane, ix)) = found
+            && let Some(state) = self.layout.pane_mut(pane)
+        {
+            state.keep_open(ix);
+        }
+    }
+
+    // opens an item like a file: reuse is up to the caller, this picks the pane
+    pub fn open_item(
+        &mut self,
+        item: Box<dyn ItemHandle>,
+        how: Open,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self.layout.target_pane(|i| i.handle.is_terminal(cx));
+        let pane = match (how, target) {
+            (Open::Split, target) => {
+                let base = target.unwrap_or(self.layout.active());
+                self.layout.split(base, Axis::Horizontal, Side::After)
+            }
+            (_, Some(pane)) => Some(pane),
+            (_, None) => {
+                let base = self.layout.active();
+                self.layout.split(base, Axis::Horizontal, Side::After)
+            }
+        };
+        if let Some(pane) = pane {
+            self.place(pane, item, how == Open::Preview, focus, window, cx);
+        }
+    }
+
+    // puts the item in a pane and makes that pane active
+    fn place(
+        &mut self,
+        pane: PaneId,
+        item: Box<dyn ItemHandle>,
+        preview: bool,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let item = self.make_item(item, window, cx);
+        let Some(state) = self.layout.pane_mut(pane) else {
+            return;
+        };
+        let (ix, _replaced) = state.open(item, preview);
+        self.show_tab(pane, ix, focus, window, cx);
+    }
+
+    // a new tab in the active pane
+    pub fn add_tab(
+        &mut self,
+        item: Box<dyn ItemHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.layout.active();
+        self.place(pane, item, false, true, window, cx);
+    }
+
+    // splits the active pane and shows the item in the new one, which gets focus
+    pub fn split_item(
+        &mut self,
+        item: Box<dyn ItemHandle>,
+        axis: Axis,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.layout.active();
+        self.place_at(
+            pane,
+            item,
+            DropZone::Center,
+            Some((axis, Side::After)),
+            window,
+            cx,
+        );
+    }
+
+    // drops an item on a pane: the center adds a tab, the edges split the pane
+    pub fn place_item(
+        &mut self,
+        pane: PaneId,
+        zone: DropZone,
+        item: Box<dyn ItemHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.place_at(pane, item, zone, zone.split(), window, cx);
+    }
+
+    fn place_at(
+        &mut self,
+        pane: PaneId,
+        item: Box<dyn ItemHandle>,
+        _zone: DropZone,
+        split: Option<(Axis, Side)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // an empty pane (the only one) takes the item as it is
+        let empty = self.layout.pane(pane).is_some_and(|p| p.items.is_empty());
+        let target = match split {
+            Some((axis, side)) if !empty => self.layout.split(pane, axis, side),
+            _ => Some(pane),
+        };
+        if let Some(target) = target {
+            self.place(target, item, false, true, window, cx);
+        }
+    }
+
+    fn new_empty(&self, window: &mut Window, cx: &mut Context<Self>) -> Box<dyn ItemHandle> {
+        (self.factory)(window, cx)
+    }
+
+    // an empty editor in a pane
+    pub fn new_file_in(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        let item = self.new_empty(window, cx);
+        self.place(pane, item, false, true, window, cx);
+    }
+
+    // an empty editor in the pane files would go to
+    fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let item = self.new_empty(window, cx);
+        self.open_item(item, Open::Tab, true, window, cx);
+    }
+
+    fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pane = self.layout.active();
+        self.new_file_in(pane, window, cx);
+    }
+
+    // a second view on the active item when it can be shared, else an empty editor
+    fn split(&mut self, axis: Axis, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.active_item().map(|i| i.boxed_clone());
+        if current.as_ref().is_some_and(|i| i.is_terminal(cx)) {
+            cx.emit(WorkspaceEvent::SplitTerminal(axis));
+            return;
+        }
+        let item = current
+            .and_then(|i| i.duplicate(window, cx))
+            .unwrap_or_else(|| self.new_empty(window, cx));
+        self.split_item(item, axis, window, cx);
+    }
+
+    // paths dropped on a pane: the item may take them in the center, else the owner opens them
+    fn drop_paths(
+        &mut self,
+        pane: PaneId,
+        zone: DropZone,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hint = None;
+        self.focus_pane(pane, window, cx);
+        if zone == DropZone::Center
+            && let Some(item) = self
+                .layout
+                .pane(pane)
+                .and_then(|p| p.active_item())
+                .map(|i| i.handle.boxed_clone())
+            && item.drop_paths(&paths, window, cx)
+        {
+            return;
+        }
+        cx.emit(WorkspaceEvent::OpenPaths { paths, pane, zone });
+    }
+
+    // closing
+
+    fn item_ids(&self) -> Vec<EntityId> {
+        self.layout
+            .items()
+            .map(|(_, i)| i.handle.item_id())
+            .collect()
+    }
+
+    // dirty items among the ones being closed that no remaining tab shows
+    fn unsaved_items(&self, closing: &[EntityId], cx: &App) -> Vec<Box<dyn ItemHandle>> {
+        let staying: Vec<EntityId> = self
+            .layout
+            .items()
+            .filter(|(_, i)| !closing.contains(&i.handle.item_id()))
+            .filter_map(|(_, i)| i.handle.buffer_id(cx))
+            .collect();
+        let mut seen: Vec<EntityId> = Vec::new();
+        let mut out = Vec::new();
+        for (_, item) in self.layout.items() {
+            let item = &item.handle;
+            if !closing.contains(&item.item_id()) || !item.is_dirty(cx) {
+                continue;
+            }
+            if let Some(buffer) = item.buffer_id(cx) {
+                if staying.contains(&buffer) || seen.contains(&buffer) {
+                    continue;
+                }
+                seen.push(buffer);
+            }
+            out.push(item.boxed_clone());
+        }
+        out
+    }
+
+    // asks to save each item in turn, then runs `then` unless the user cancelled
+    fn confirm_then(
+        &mut self,
+        items: Vec<Box<dyn ItemHandle>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if items.is_empty() {
+            then(self, window, cx);
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            for item in items {
+                let Ok(answer) = cx.update(|window, cx| {
+                    let message = format!(
+                        "Do you want to save the changes you made to {}?",
+                        item.title(cx)
+                    );
+                    window.prompt(
+                        PromptLevel::Warning,
+                        &message,
+                        Some("Your changes will be lost if you don't save them."),
+                        &["Save", "Don't Save", "Cancel"],
+                        cx,
+                    )
+                }) else {
+                    return;
+                };
+                match answer.await {
+                    Ok(0) => {
+                        let Ok(saving) = cx.update(|window, cx| item.save(window, cx)) else {
+                            return;
+                        };
+                        if !saving.await {
+                            return;
+                        }
+                    }
+                    Ok(1) => {}
+                    _ => return,
+                }
+            }
+            this.update_in(cx, |this, window, cx| then(this, window, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    // titles of the items about to close that still run something
+    fn busy_titles(&self, closing: &[EntityId], cx: &App) -> Vec<String> {
+        self.layout
+            .items()
+            .filter(|(_, i)| closing.contains(&i.handle.item_id()))
+            .filter_map(|(_, i)| {
+                i.handle
+                    .busy_reason(cx)
+                    .map(|reason| format!("{} ({reason})", i.handle.title(cx)))
+            })
+            .collect()
+    }
+
+    // asks about running processes, then about unsaved items, then runs `then`
+    fn guarded(
+        &mut self,
+        closing: Vec<EntityId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let items = self.unsaved_items(&closing, cx);
+        let busy = self.busy_titles(&closing, cx);
+        if busy.is_empty() {
+            self.confirm_then(items, window, cx, then);
+            return;
+        }
+        let message = format!("Close {}?", busy.join(", "));
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &message,
+            Some("A process is still running and will be terminated."),
+            &["Close", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if !matches!(answer.await, Ok(0)) {
+                return;
+            }
+            this.update_in(cx, |this, window, cx| {
+                this.confirm_then(items, window, cx, then)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // closes a tab after the usual confirms
+    pub(crate) fn request_close_item(
+        &mut self,
+        item: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.guarded(vec![item], window, cx, move |this, window, cx| {
+            this.close_item(item, window, cx)
+        });
+    }
+
+    fn request_close_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.active_item().map(|i| i.item_id()) {
+            self.request_close_item(id, window, cx);
+        }
+    }
+
+    // asks about every unsaved buffer, then quits
+    pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.guarded(self.item_ids(), window, cx, |_, _, cx| cx.quit());
+    }
+
+    // true when the window may close right away, else asks first and closes by itself
+    pub fn request_window_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let all = self.item_ids();
+        if self.unsaved_items(&all, cx).is_empty() && self.busy_titles(&all, cx).is_empty() {
+            return true;
+        }
+        self.guarded(all, window, cx, |_, window, _| window.remove_window());
+        false
+    }
+
+    // drops a tab without asking, an emptied pane goes away unless it is the only one
+    pub(crate) fn close_item(
+        &mut self,
+        item: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((pane, ix)) = self.layout.find(|i| i.handle.item_id() == item) else {
+            return;
+        };
+        let was_active = pane == self.layout.active();
+        let removed = self.layout.take_item(pane, ix);
+        if removed.is_some_and(|(_, gone)| gone) {
+            self.tab_scrolls.borrow_mut().remove(&pane);
+        }
+        // the pane that held the focus may have a new active tab or be gone
+        if was_active || !self.layout.pane_ids().contains(&pane) {
+            self.focus_active(window, cx);
+        }
+        cx.notify();
+    }
+
+    // an item reported it is finished, like a shell that exited
+    pub(crate) fn close_finished(
+        &mut self,
+        item: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_item(item, window, cx);
+    }
+
+    // focus and tabs
+
+    fn focus_pane(&mut self, id: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout.active() != id && self.layout.pane(id).is_some() {
+            self.layout.set_active(id);
+            self.focus_active(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn focus_direction(&mut self, dir: Direction, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = self.layout.neighbor(dir) {
+            self.focus_pane(pane, window, cx);
+        }
+    }
+
+    fn cycle_tab(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let pane = self.layout.active();
+        let Some(state) = self.layout.pane(pane).filter(|p| !p.items.is_empty()) else {
+            return;
+        };
+        let len = state.items.len() as isize;
+        let ix = (state.active as isize + delta).rem_euclid(len) as usize;
+        self.activate_tab(pane, ix, window, cx);
+    }
+
+    fn select_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let pane = self.layout.active();
+        if self.layout.pane(pane).is_some_and(|p| ix < p.items.len()) {
+            self.activate_tab(pane, ix, window, cx);
+        }
+    }
+
+    // drag and drop of tabs
+
+    fn set_hint(&mut self, hint: Option<Hint>, cx: &mut Context<Self>) {
+        if self.hint != hint {
+            self.hint = hint;
+            cx.notify();
+        }
+    }
+
+    // a tab drag moved over the body of a pane
+    pub(crate) fn body_drag(
+        &mut self,
+        pane: PaneId,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if bounds.contains(&position) {
+            let rel = position - bounds.origin;
+            let zone = DropZone::at(rel.x / bounds.size.width, rel.y / bounds.size.height);
+            self.set_hint(Some(Hint::Zone { pane, zone }), cx);
+        } else if matches!(self.hint, Some(Hint::Zone { pane: p, .. }) if p == pane) {
+            self.set_hint(None, cx);
+        }
+    }
+
+    // a tab drag moved over a tab (or the free part of a bar when `ix` is the tab count)
+    pub(crate) fn tab_drag(
+        &mut self,
+        pane: PaneId,
+        ix: usize,
+        owner: u64,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if bounds.contains(&position) {
+            let after = position.x > bounds.origin.x + bounds.size.width / 2. && owner != u64::MAX;
+            let ix = if after { ix + 1 } else { ix };
+            self.set_hint(Some(Hint::Insert { pane, ix, owner }), cx);
+        } else if matches!(self.hint, Some(Hint::Insert { owner: o, .. }) if o == owner) {
+            self.set_hint(None, cx);
+        }
+    }
+
+    // a tab dropped on the bar of a pane, at the position the hint shows
+    pub(crate) fn drop_tab_on_bar(
+        &mut self,
+        pane: PaneId,
+        dragged: &DraggedTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let end = self.layout.pane(pane).map_or(0, |p| p.items.len());
+        let at = match self.hint {
+            Some(Hint::Insert { pane: p, ix, .. }) if p == pane => ix,
+            _ => end,
+        };
+        self.hint = None;
+        self.move_tab(dragged.item, window, cx, |layout, from, ix| {
+            layout.move_to_tab(from, ix, pane, at)
+        });
+    }
+
+    // a tab dropped on a pane body: the zone under the pointer decides
+    pub(crate) fn drop_tab_on_body(
+        &mut self,
+        pane: PaneId,
+        dragged: &DraggedTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let zone = match self.hint {
+            Some(Hint::Zone { pane: p, zone }) if p == pane => zone,
+            _ => DropZone::Center,
+        };
+        self.hint = None;
+        self.move_tab(dragged.item, window, cx, |layout, from, ix| {
+            layout.move_to_zone(from, ix, pane, zone)
+        });
+    }
+
+    // test helpers that run a tab drop without the pointer
+    #[cfg(test)]
+    pub(crate) fn move_tab_to_zone(
+        &mut self,
+        item: EntityId,
+        pane: PaneId,
+        zone: DropZone,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hint = Some(Hint::Zone { pane, zone });
+        self.drop_tab_on_body(pane, &DraggedTab { item }, window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn move_tab_to_bar(
+        &mut self,
+        item: EntityId,
+        pane: PaneId,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hint = Some(Hint::Insert { pane, ix, owner: 0 });
+        self.drop_tab_on_bar(pane, &DraggedTab { item }, window, cx);
+    }
+
+    fn move_tab(
+        &mut self,
+        item: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Layout<PaneItem>, PaneId, usize) -> bool,
+    ) {
+        let Some((from, ix)) = self.layout.find(|i| i.handle.item_id() == item) else {
+            return;
+        };
+        // a dragged preview tab is kept
+        if let Some(state) = self.layout.pane_mut(from) {
+            state.keep_open(ix);
+        }
+        if apply(&mut self.layout, from, ix) {
+            let active = self.layout.active();
+            let ix = self.layout.pane(active).map_or(0, |p| p.active);
+            self.tab_scrolls
+                .borrow_mut()
+                .retain(|id, _| self.layout.pane(*id).is_some());
+            self.show_tab(active, ix, true, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some((path, axis)) = self.drag.clone() else {
+            return;
+        };
+        let Some(bounds) = self.split_bounds.borrow().get(&path).copied() else {
+            return;
+        };
+        let ratio = match axis {
+            Axis::Horizontal => (event.position.x - bounds.origin.x) / bounds.size.width,
+            Axis::Vertical => (event.position.y - bounds.origin.y) / bounds.size.height,
+        };
+        self.layout.tree.set_ratio(&path, ratio);
+        cx.notify();
+    }
+
+    // rendering
+
+    fn empty_state(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let hint = |keys: &'static str, what: &'static str| {
+            div()
+                .flex()
+                .gap_3()
+                .child(
+                    div()
+                        .w(px(90.))
+                        .text_right()
+                        .text_color(theme.fg)
+                        .child(keys),
+                )
+                .child(what)
+        };
+        div()
+            .id("empty-pane")
+            .track_focus(&self.empty_focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_sm()
+            .text_color(theme.muted_fg)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, _| window.focus(&this.empty_focus)),
+            )
+            .child(hint("cmd+n", "new file"))
+            .child(hint("cmd+p", "open file"))
+            .child(hint("cmd+shift+p", "command palette"))
+            .child(hint("ctrl+`", "terminal"))
+            .into_any_element()
+    }
+
+    // the translucent preview of where a drop would land
+    fn drop_overlay(&self, id: PaneId, theme: &Theme, cx: &App) -> Option<AnyElement> {
+        let Some(Hint::Zone { pane, zone }) = self.hint else {
+            return None;
+        };
+        if pane != id || !cx.has_active_drag() {
+            return None;
+        }
+        let base = div()
+            .absolute()
+            .bg(theme.accent.opacity(0.18))
+            .border_2()
+            .border_color(theme.accent.opacity(0.7))
+            .rounded(px(4.));
+        let shape = match zone {
+            DropZone::Center => base.inset_0(),
+            DropZone::Left => base.top_0().bottom_0().left_0().w(relative(0.5)),
+            DropZone::Right => base.top_0().bottom_0().right_0().w(relative(0.5)),
+            DropZone::Top => base.left_0().right_0().top_0().h(relative(0.5)),
+            DropZone::Bottom => base.left_0().right_0().bottom_0().h(relative(0.5)),
+        };
+        Some(shape.into_any_element())
+    }
+
+    fn render_pane(&self, id: PaneId, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let multi = self.layout.pane_ids().len() > 1;
+        let highlight = multi && self.layout.active() == id;
+        let content = match self.layout.pane(id).and_then(|p| p.active_item()) {
+            Some(item) => item.handle.to_any().into_any_element(),
+            None => self.empty_state(theme, cx),
+        };
+        let body = div()
+            .id(("pane-body", id.0))
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .on_drag_move::<DraggedTab>(cx.listener(
+                move |this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                    this.body_drag(id, event.bounds, event.event.position, cx)
+                },
+            ))
+            .on_drag_move::<DraggedPaths>(cx.listener(
+                move |this, event: &DragMoveEvent<DraggedPaths>, _, cx| {
+                    this.body_drag(id, event.bounds, event.event.position, cx)
+                },
+            ))
+            .on_drag_move::<ExternalPaths>(cx.listener(
+                move |this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    this.body_drag(id, event.bounds, event.event.position, cx)
+                },
+            ))
+            .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
+                this.drop_tab_on_body(id, dragged, window, cx)
+            }))
+            .on_drop(
+                cx.listener(move |this, dragged: &DraggedPaths, window, cx| {
+                    let zone = this.zone_for(id);
+                    this.drop_paths(id, zone, dragged.paths.clone(), window, cx)
+                }),
+            )
+            .on_drop(
+                cx.listener(move |this, dropped: &ExternalPaths, window, cx| {
+                    let zone = this.zone_for(id);
+                    this.drop_paths(id, zone, dropped.paths().to_vec(), window, cx)
+                }),
+            )
+            .child(content)
+            .children(self.drop_overlay(id, theme, cx));
+        div()
+            .id(("pane", id.0))
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| this.focus_pane(id, window, cx)),
+            )
+            .child(self.render_tab_bar(id, highlight, theme, cx))
+            .child(body)
+            .into_any_element()
+    }
+
+    // the zone the last hint showed for this pane
+    fn zone_for(&self, pane: PaneId) -> DropZone {
+        match self.hint {
+            Some(Hint::Zone { pane: p, zone }) if p == pane => zone,
+            _ => DropZone::Center,
+        }
+    }
+
+    fn render_node(
+        &self,
+        node: &SplitTree,
+        path: SplitPath,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match node {
+            SplitTree::Leaf(id) => self.render_pane(*id, theme, cx),
+            SplitTree::Split { axis, ratio, a, b } => {
+                let axis = *axis;
+                let mut path_a = path.clone();
+                path_a.push(false);
+                let mut path_b = path.clone();
+                path_b.push(true);
+                let first = self.render_node(a, path_a, theme, cx);
+                let second = self.render_node(b, path_b, theme, cx);
+
+                let bounds = self.split_bounds.clone();
+                let bounds_path = path.clone();
+                let divider_id = (
+                    "divider",
+                    path.iter().fold(1usize, |n, b| n * 2 + usize::from(*b)),
+                );
+                let horizontal = axis == Axis::Horizontal;
+                let divider = div()
+                    .id(divider_id)
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .when(horizontal, |d| d.w(px(3.)).h_full().cursor_col_resize())
+                    .when(!horizontal, |d| {
+                        d.h(px(3.)).w_full().flex_col().cursor_row_resize()
+                    })
+                    .group("divider")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, _| this.drag = Some((path.clone(), axis))),
+                    )
+                    .child(
+                        div()
+                            .when(horizontal, |d| d.w(px(1.)).h_full())
+                            .when(!horizontal, |d| d.h(px(1.)).w_full())
+                            .bg(theme.border)
+                            .group_hover("divider", |s| s.bg(theme.accent)),
+                    );
+
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .when(!horizontal, |d| d.flex_col())
+                    .child(
+                        canvas(
+                            move |b, _, _| {
+                                bounds.borrow_mut().insert(bounds_path, b);
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .when(horizontal, |d| d.w(relative(*ratio)).h_full())
+                            .when(!horizontal, |d| d.h(relative(*ratio)).w_full())
+                            .child(first),
+                    )
+                    .child(divider)
+                    .child(div().flex_1().overflow_hidden().child(second))
+                    .into_any_element()
+            }
+        }
+    }
+
+    pub(crate) fn disk_state_of(&self, pane: PaneId, ix: usize, cx: &App) -> DiskState {
+        self.pane_item(pane, ix)
+            .map_or(DiskState::Clean, |i| i.disk_state(cx))
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>().clone();
+        let tree = self.layout.tree.clone();
+        let body = self.render_node(&tree, Vec::new(), &theme, cx);
+
+        div()
+            .key_context("Workspace")
+            .size_full()
+            .bg(theme.bg)
+            .on_action(cx.listener(|this, _: &NewFile, window, cx| this.new_file(window, cx)))
+            .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &CloseTab, window, cx| this.request_close_active(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle_tab(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.cycle_tab(-1, window, cx)))
+            .on_action(cx.listener(|this, action: &ActivateTab, window, cx| {
+                this.select_tab(action.0, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
+                this.split(Axis::Horizontal, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &SplitDown, window, cx| {
+                    this.split(Axis::Vertical, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &FocusPaneLeft, window, cx| {
+                this.focus_direction(Direction::Left, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusPaneRight, window, cx| {
+                this.focus_direction(Direction::Right, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusPaneUp, window, cx| {
+                this.focus_direction(Direction::Up, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusPaneDown, window, cx| {
+                this.focus_direction(Direction::Down, window, cx)
+            }))
+            .on_mouse_move(
+                cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None),
+            )
+            .child(body)
+    }
+}

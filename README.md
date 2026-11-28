@@ -1,0 +1,211 @@
+# Neutronium
+
+Fast, resource efficient IDE written in Rust, macOS only. See `plan.md` for the roadmap
+
+## Build and run
+
+Needs the Rust stable toolchain (`rustup`) and the Xcode Command Line Tools. Shaders are compiled at runtime, so full Xcode is not required
+
+```sh
+cargo run -p app -- crates/editor/src/lib.rs
+```
+
+The argument can be a file or a folder. Config is read from `~/.config/neutronium/config.toml`:
+
+```toml
+theme = "catppuccin-mocha"   # or "dark", "light", or a file in ~/.config/neutronium/themes
+sidebar_position = "left"        # or "right", cmd+alt+b overrides it and is remembered
+font_family = "Menlo"
+font_size = 13.0
+soft_wrap = false
+terminal_font_family = "Menlo"   # optional, defaults to font_family
+terminal_font_size = 13.0        # optional, defaults to font_size
+terminal_scrollback = 10000
+follow_active_file = true        # reveal the focused file in the sidebar
+inlay_hints = true               # inline type and parameter hints from language servers
+```
+
+Window state (last root, sidebar width, visibility and side, hide ignored, recent files and commands) lives in `~/Library/Application Support/neutronium/state.json`.
+
+Themes: `theme = "catppuccin-mocha"` (the default), `"dark"` or `"light"`, or the name of `~/.config/neutronium/themes/<name>.toml` (optional `base`, any color of the theme by field name including `ansi_black` to `ansi_bright_white` and `git_modified`, `git_added`, `git_deleted`, `git_conflict`, plus a `[syntax]` table)
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| cmd+n | empty editor as a tab of the pane files go to |
+| cmd+t | empty editor as a tab of the active pane |
+| cmd+w | close the tab (the last tab of a pane closes the pane) |
+| ctrl+tab, cmd+shift+] / [ | next / previous tab of the active pane |
+| cmd+1 to cmd+9 | select the tab by index in the active pane |
+| cmd+\\ / cmd+shift+\\ | split right / down with a new view of the active tab (a terminal gets a new terminal, a diff is duplicated) |
+| cmd+alt+arrows | focus the pane on the left, right, above or below |
+| cmd+o / cmd+s / cmd+q | open / save / quit |
+| cmd+shift+o | open a folder as the window root |
+| cmd+b | toggle the sidebar |
+| cmd+alt+b | move the sidebar to the other side (also the button in its header) |
+| cmd+p | fuzzy file finder |
+| cmd+shift+f | find in files (prefilled with the selection) |
+| cmd+shift+p | command palette |
+| ctrl+g | go to line in the focused editor |
+| cmd+shift+e | focus the sidebar and reveal the active file |
+| cmd+shift+g | open the Git panel and focus the commit message |
+| cmd+shift+h | open the commit history |
+| cmd+alt+h | history of the file in the focused editor |
+| alt+u | in a diff, toggle side by side and inline |
+| alt+down, alt+up | in a diff, next and previous hunk |
+| shift+wheel, trackpad sideways | in a diff, scroll long lines (line numbers and hunk buttons stay put) |
+| cmd+enter | in the commit message, commit |
+| ctrl+\` / cmd+shift+t | terminal in a split of the active pane to the right / as a tab of the active pane |
+| shift+arrows, alt+arrows | extend selection, word moves |
+| cmd+a / cmd+l | select all / line |
+| cmd+d | add next occurrence of the selection |
+| alt+click, alt+shift+up/down | add cursor, cursor above/below (cmd+click adds a cursor too where no language server serves the file) |
+| esc | collapse to one cursor |
+| cmd+z / cmd+shift+z | undo / redo |
+| cmd+c / x / v | clipboard (no selection copies the line) |
+| cmd+/ | toggle line comment |
+| alt+z | toggle soft wrap |
+| cmd+f / cmd+alt+f | find / find and replace |
+| enter / shift+enter, cmd+g | next / previous match |
+| cmd+alt+c / w / r | case, whole word, regex in the find bar |
+| cmd+alt+enter | replace all |
+
+## Panes and tabs
+
+The window is one split tree of panes and every pane has its own tab bar with editors, terminals, diffs and history views mixed. Closing the last tab of a pane removes the pane, the only pane stays and shows key hints.
+
+Files (explorer, `neu`, cmd+p, find in files, terminal links, diffs) open as a tab of the active pane, unless it shows a terminal: then the most recently focused pane without a terminal gets them, and with none a new pane opens to the right. A file that is already open is just activated. Ctrl+\` splits the active pane to the right and puts a new terminal there, so editor then terminal gives editor left and terminal right.
+
+A single click on a file in the explorer opens it in a preview tab (italic title) that the next single click replaces. It becomes a normal tab when you edit it, double click it (tab or tree row) or drag it. Middle click opens a normal tab in a new split to the right. Double click on the empty part of a tab bar opens an empty editor.
+
+Drag a tab to reorder it, drop it on another tab bar to move it, or on a pane body: the center moves it there, the outer quarter of each edge splits that pane (a translucent overlay shows the result). Rows from the explorer and files from Finder follow the same zones, except that dropped on the center of a terminal they type the quoted path.
+
+## File manager
+
+Each window has one root folder, shown in the sidebar. `neutronium <dir>` and `neu <dir>` set it (inside an integrated terminal `neu <dir>` changes the root of that window, elsewhere it opens a new window, or focuses the one already showing the folder). With only a file argument the root is the enclosing git repository, else the file's folder, and with no arguments the last root comes back.
+
+Folders are read when expanded and kept in sync by a file watcher, open editors reload when their file changes on disk (an edited buffer gets a dot in its tab instead, a deleted file strikes the title through). Only `.git` is hidden, gitignored entries are dimmed and can be hidden with the eye button. Git status colors names (modified, added or untracked, deleted, conflicted) and folders get a dot.
+
+Click toggles folders and previews files (see Panes and tabs), double click opens a file as a normal tab or focuses the tab already showing it, middle click opens it in a split to the right, right click has the context menu (new, rename, delete to the Trash, duplicate, copy path, reveal in Finder, open in terminal, open in split). Drag rows onto a folder to move them (alt copies), onto a pane to open them as a tab or split, onto the center of a terminal to type the quoted path. Files dragged from Finder copy into a folder or open in a pane.
+
+| Key (sidebar focused) | Action |
+| --- | --- |
+| up / down | move the selection |
+| left / right | collapse or go to the parent / expand or go to the first child |
+| enter | open the file as a normal tab, toggle the folder |
+| f2 / cmd+backspace | rename / move to the Trash |
+| cmd+n | new file in the selected folder |
+| typing | jump to the entry starting with the typed text |
+| esc | back to the editor |
+
+## Git
+
+Reads (status, diffs, log) use libgit2, writes and network (stage, commit, checkout, branches, fetch, pull, push) run the `git` command so hooks, signing and credential helpers behave as in a terminal. Nothing ever prompts: `GIT_TERMINAL_PROMPT=0` is set and errors show up as text.
+
+- Git panel: icon tab next to Files. Sections Merge Conflicts, Staged Changes and Changes with hover buttons to stage, unstage and discard (with confirm), plus stage all and unstage all. Click opens the diff, double click opens the file. The commit box has an Amend toggle and shows hook failures inline
+- Diff tab: side by side or inline, syntax colors, word level highlights, unchanged runs folded (click to expand). Hunk buttons stage, unstage or discard a single hunk. It refreshes when the file or the index changes
+- Gutter: bars for added and modified lines and a triangle for deleted ones, computed against the index. Click a marker for revert and stage of that hunk
+- History tab: virtualized commit list with lane graph, branch, tag and HEAD pills, filter by message, author or hash, current or all branches. Selecting a commit shows its message, parents and changed files, clicking a file opens its diff. File history from the Files context menu or cmd+alt+h
+- Status bar: current branch with ahead and behind counters opens the branch picker (checkout, create from current, rename, delete with a second confirm for unmerged branches). The sync button pulls, pushes or fetches. Auto fetch runs every 10 minutes while the window is active, disable it with `git_auto_fetch = false` in `config.toml`
+- Merge conflicts: conflicted files open in the editor with ours and theirs highlighted and accept ours, theirs or both buttons on the opening marker. The check button in the panel marks the file resolved
+- Theme slots: `diff_added_bg`, `diff_removed_bg`, `diff_added_word`, `diff_removed_word`, `conflict_ours_bg`, `conflict_theirs_bg`, `graph_lane_0` to `graph_lane_7`
+
+## Search
+
+All pickers share one floating panel: type to filter, up and down (or ctrl+n and ctrl+p) to move, enter to accept, esc or a click outside to close.
+
+- File finder (cmd+p): fuzzy matches on the relative path, file name hits rank higher, recently opened files come first when the query is empty. `main.rs:42:7` opens at that line and column. Enter opens in a tab (or focuses the pane already showing the file), cmd+enter in a split to the right. The `ignored` chip includes gitignored files. The index is built in the background and follows the file watcher
+- Find in files (cmd+shift+f, Search tab of the sidebar): case, whole word and regex toggles (cmd+alt+c, w, r), include and exclude globs separated by commas (`*.rs, src`), results stream in grouped by file and are capped at 10000 matches. Click or enter on a match opens it selected, left and right collapse a file, tab cycles the inputs. The chevron opens the replace row: matches show the old text struck and the new one next to it, regex capture groups work (`$1`, `${name}`), the buttons replace in one file or everywhere after a confirm. Open files are edited in their buffer (undo works, save to keep), the others are written to disk
+- Command palette (cmd+shift+p): every registered action with its key binding, recent commands first, runs on the element that had the focus
+- Go to line (ctrl+g in an editor): `line` or `line:col`, centers the cursor
+
+## Language servers
+
+Servers are found on `PATH` (and in `~/.cargo/bin`, `~/go/bin`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`), nothing is downloaded. One server runs per language and workspace root, started when the first file of that language opens. Without a server the editor works as before and a dismissable notice names what was missing, once per language per session.
+
+| Language | Command tried |
+| --- | --- |
+| rust | `rust-analyzer` |
+| python | `pyright-langserver --stdio`, else `pylsp` |
+| typescript (and javascript) | `typescript-language-server --stdio` |
+| go | `gopls` |
+| bash | `bash-language-server start` |
+| toml | `taplo lsp stdio` |
+| json | `vscode-json-language-server --stdio` |
+| markdown | `marksman server` |
+
+Override or switch off per language in `config.toml`:
+
+```toml
+inlay_hints = true
+
+[lsp.rust]
+command = ["rust-analyzer"]
+format_on_save = true            # default: true for rust and go, false otherwise
+enabled = true
+[lsp.rust.settings.check]        # answers workspace/configuration, also sent as didChangeConfiguration
+command = "clippy"
+[lsp.rust.initialization_options]
+```
+
+A crashed server restarts up to 3 times with growing delays, the status bar shows it. Servers get a graceful shutdown when the app quits.
+
+| Key | Action |
+| --- | --- |
+| typing, ctrl+space | completion, enter or tab accepts (snippet stops: tab and shift+tab), esc closes |
+| hover 600ms, cmd+k cmd+i | hover with diagnostics, markdown docs and highlighted code |
+| f12 / cmd+click | go to definition (opens in the pane following the rule above) |
+| cmd+f12 / alt+f12 / shift+f12 | implementation / type definition / references (picker) |
+| ctrl+- / ctrl+shift+- | back / forward through the places you jumped from |
+| f2 | rename the symbol, edits open buffers (one undo step each) and other files on disk |
+| cmd+. | code actions picker (the gutter bulb shows when some exist) |
+| cmd+shift+i | format the document, or the selection |
+| ctrl+alt+h | toggle inlay hints |
+| f8 / shift+f8 | next / previous problem in the file |
+| cmd+shift+. | symbols of the file |
+| cmd+alt+o | symbols of the workspace |
+
+Signature help opens on `(` and `,` above the cursor with the active parameter highlighted, up and down switch overloads. Problems get wavy underlines, a gutter mark and tint tabs and the file tree (red errors, yellow warnings); the status bar counts them (click for the list) and shows server progress with a spinner. Saving formats first when `format_on_save` applies, giving up after 2 seconds.
+
+Theme slots: `diag_error`, `diag_warning`, `diag_info`, `diag_hint`, `inlay_hint_fg`, `inlay_hint_bg`, `popover_bg`, `popover_border`
+
+## Terminal
+
+Each terminal runs your login shell (`$SHELL`, zsh and bash get a small integration that reports the working directory, scripts are written to `~/Library/Application Support/neutronium/shell/` and source your own rc files first). New terminals start in the directory of the focused terminal or file, else the opened folder, else `$HOME`. A tab closes when its shell exits, and asks first if a program is still running in it.
+
+| Key | Action |
+| --- | --- |
+| cmd+c / cmd+v | copy selection / paste (bracketed when the program asks) |
+| cmd+a / cmd+k | select all / clear scrollback |
+| cmd+f, enter / shift+enter | search scrollback, next / previous (cmd+alt+c and cmd+alt+r toggle case and regex) |
+| shift+pageup / pagedown / home / end | scroll history |
+| cmd+click | open the URL or file under the pointer (`path:line:col` works, files follow the pane rule above) |
+
+Mouse: wheel scrolls history, drag selects, double and triple click select word and line, shift+click extends. Programs that ask for the mouse (vim, htop, tmux) get it, hold shift to select instead. Alt acts as meta. While a terminal is focused, cmd+k is clear, so use cmd+alt+arrows to move between panes.
+
+## neu
+
+`neu` talks to the running Neutronium through a Unix socket (`~/Library/Application Support/neutronium/neu.sock`). Integrated terminals have it on `PATH` and know their instance through `NEUTRONIUM_SOCKET` and `NEUTRONIUM_TERMINAL_ID`.
+
+```sh
+neu src/main.rs:42:7      # tab of the editor pane, at line 42 column 7
+neu -s a.rs b.rs          # split to the right of this terminal, further files split downward
+neu -w COMMIT_EDITMSG     # wait until the editor is closed
+export EDITOR="neu -w"    # git commit and friends
+neu --install             # symlink to /usr/local/bin, or ~/.local/bin if not writable
+neu ~/projects/app        # set the root folder (see File manager)
+```
+
+`-t` is kept as an alias of the default. Outside Neutronium `neu` opens files in the running instance, or starts `neutronium` when none answers. A path that does not exist opens an empty buffer that is created on save. Running `neutronium <paths>` while an instance is open forwards the paths to it.
+
+## Credits
+
+The default theme uses the [Catppuccin](https://github.com/catppuccin/catppuccin) Mocha palette (MIT)
+
+## Checks
+
+```sh
+cargo clippy --workspace --all-targets
+cargo test --workspace
+```

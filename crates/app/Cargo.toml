@@ -1,0 +1,26 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "neutronium"
+path = "src/main.rs"
+
+[dependencies]
+editor.workspace = true
+gpui.workspace = true
+theme.workspace = true
+workspace.workspace = true
+terminal.workspace = true
+ipc.workspace = true
+futures.workspace = true
+files.workspace = true
+git.workspace = true
+git_ui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+search_ui.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

@@ -1,0 +1,361 @@
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
+
+use gpui::{
+    AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render,
+    SharedString, Styled, TestAppContext, VisualTestContext, Window, div, point, px,
+};
+use theme::Theme;
+
+use crate::{
+    Axis, DropZone, Item, ItemFactory, ItemHandle, Open, PaneId, SplitDown, SplitRight, Workspace,
+    WorkspaceEvent,
+};
+
+struct TestItem {
+    name: String,
+    terminal: bool,
+    dirty: bool,
+    focus: FocusHandle,
+}
+
+impl TestItem {
+    fn new(name: &str, terminal: bool, cx: &mut Context<Self>) -> Self {
+        Self {
+            name: name.to_string(),
+            terminal,
+            dirty: false,
+            focus: cx.focus_handle(),
+        }
+    }
+}
+
+impl Item for TestItem {
+    fn title(&self, _: &gpui::App) -> SharedString {
+        self.name.clone().into()
+    }
+
+    fn is_dirty(&self, _: &gpui::App) -> bool {
+        self.dirty
+    }
+
+    fn path(&self, _: &gpui::App) -> Option<PathBuf> {
+        (!self.terminal).then(|| PathBuf::from(format!("/t/{}", self.name)))
+    }
+
+    fn is_terminal(&self) -> bool {
+        self.terminal
+    }
+}
+
+impl Focusable for TestItem {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for TestItem {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .track_focus(&self.focus)
+            .size_full()
+            .child(self.name.clone())
+    }
+}
+
+type Cx = VisualTestContext;
+
+fn setup(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Cx) {
+    cx.update(|cx| cx.set_global(Theme::dark()));
+    let factory: ItemFactory =
+        Rc::new(|_, cx| Box::new(cx.new(|cx| TestItem::new("untitled", false, cx))));
+    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(factory, window, cx));
+    (ws, cx)
+}
+
+fn item(name: &str, terminal: bool, cx: &mut Cx) -> Box<dyn ItemHandle> {
+    let name = name.to_string();
+    Box::new(cx.new(|cx| TestItem::new(&name, terminal, cx)))
+}
+
+fn open(ws: &Entity<Workspace>, name: &str, how: Open, cx: &mut Cx) {
+    let it = item(name, false, cx);
+    ws.update_in(cx, |ws, window, cx| ws.open_item(it, how, true, window, cx));
+}
+
+fn terminal(ws: &Entity<Workspace>, cx: &mut Cx) {
+    let it = item("term", true, cx);
+    ws.update_in(cx, |ws, window, cx| {
+        ws.split_item(it, Axis::Horizontal, window, cx)
+    });
+}
+
+fn titles(ws: &Entity<Workspace>, pane: PaneId, cx: &mut Cx) -> Vec<String> {
+    ws.read_with(cx, |ws, cx| ws.pane_titles(pane, cx))
+}
+
+fn panes(ws: &Entity<Workspace>, cx: &mut Cx) -> Vec<PaneId> {
+    ws.read_with(cx, |ws, _| ws.pane_ids())
+}
+
+#[gpui::test]
+fn starts_with_one_empty_pane_and_cmd_n_opens_an_editor(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    assert_eq!(panes(&ws, cx).len(), 1);
+    assert!(ws.read_with(cx, |ws, _| ws.active_item().is_none()));
+    ws.update_in(cx, |ws, window, cx| {
+        window.dispatch_action(Box::new(crate::NewFile), cx);
+        let _ = ws;
+    });
+    cx.run_until_parked();
+    let p = panes(&ws, cx)[0];
+    assert_eq!(titles(&ws, p, cx), ["untitled"]);
+}
+
+#[gpui::test]
+fn the_user_scenario(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&ws, move |_, event: &WorkspaceEvent, _| {
+            if let WorkspaceEvent::SplitTerminal(axis) = event {
+                log.borrow_mut().push(*axis);
+            }
+        })
+        .detach();
+    });
+
+    open(&ws, "a.rs", Open::Tab, cx);
+    // ctrl+` splits the editor pane: editor left, terminal right
+    terminal(&ws, cx);
+    let ids = panes(&ws, cx);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(titles(&ws, ids[0], cx), ["a.rs"]);
+    assert_eq!(titles(&ws, ids[1], cx), ["term"]);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), ids[1]);
+
+    // files from the explorer or `neu` land on the editor pane while the terminal is active
+    open(&ws, "b.rs", Open::Tab, cx);
+    assert_eq!(titles(&ws, ids[0], cx), ["a.rs", "b.rs"]);
+    assert_eq!(titles(&ws, ids[1], cx), ["term"]);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), ids[0]);
+
+    // splitting with the editor focused duplicates it, with the terminal focused asks for a terminal
+    ws.update_in(cx, |ws, window, cx| ws.focus_origin(0, window, cx));
+    ws.update_in(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(SplitDown), cx)
+    });
+    cx.run_until_parked();
+    assert!(events.borrow().is_empty());
+    assert_eq!(panes(&ws, cx).len(), 3);
+
+    // the terminal pane is active only when focused
+    let term_pane = ids[1];
+    ws.update_in(cx, |ws, window, cx| {
+        ws.activate_tab(term_pane, 0, window, cx)
+    });
+    ws.update_in(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(SplitRight), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(*events.borrow(), [Axis::Horizontal]);
+}
+
+#[gpui::test]
+fn only_terminals_open_a_split_for_files(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    terminal(&ws, cx);
+    // the sole pane holds a terminal and is the only choice besides splitting
+    open(&ws, "a.rs", Open::Tab, cx);
+    let ids = panes(&ws, cx);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(titles(&ws, ids[0], cx), ["term"]);
+    assert_eq!(titles(&ws, ids[1], cx), ["a.rs"]);
+}
+
+#[gpui::test]
+fn preview_is_replaced_and_kept_on_edit(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    open(&ws, "keep.rs", Open::Tab, cx);
+    open(&ws, "one.rs", Open::Preview, cx);
+    open(&ws, "two.rs", Open::Preview, cx);
+    let p = panes(&ws, cx)[0];
+    assert_eq!(titles(&ws, p, cx), ["keep.rs", "two.rs"]);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.preview_ix(p)), Some(1));
+
+    // double click on the tab keeps it, the next preview opens a new tab
+    ws.update_in(cx, |ws, window, cx| {
+        assert!(ws.focus_path(&PathBuf::from("/t/two.rs"), true, true, window, cx))
+    });
+    assert_eq!(ws.read_with(cx, |ws, _| ws.preview_ix(p)), None);
+    open(&ws, "three.rs", Open::Preview, cx);
+    assert_eq!(titles(&ws, p, cx), ["keep.rs", "two.rs", "three.rs"]);
+
+    // editing a preview promotes it
+    let edited = ws.read_with(cx, |ws, _| ws.pane_item(p, 2).unwrap().boxed_clone());
+    assert_eq!(ws.read_with(cx, |ws, _| ws.preview_ix(p)), Some(2));
+    ws.update(cx, |ws, _| ws.keep_open(edited.item_id()));
+    assert_eq!(ws.read_with(cx, |ws, _| ws.preview_ix(p)), None);
+}
+
+#[gpui::test]
+fn closing_the_last_tab_removes_the_pane(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    open(&ws, "a.rs", Open::Tab, cx);
+    terminal(&ws, cx);
+    let ids = panes(&ws, cx);
+    // cmd+w on the terminal tab
+    ws.update_in(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(crate::CloseTab), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(panes(&ws, cx), vec![ids[0]]);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), ids[0]);
+    // the only pane stays when emptied
+    ws.update_in(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(crate::CloseTab), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(panes(&ws, cx), vec![ids[0]]);
+    assert!(titles(&ws, ids[0], cx).is_empty());
+    // and a new file still works from the empty state
+    ws.update_in(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(crate::NewFile), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(titles(&ws, ids[0], cx), ["untitled"]);
+}
+
+#[gpui::test]
+fn tab_moves_between_panes_and_splits(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    open(&ws, "a.rs", Open::Tab, cx);
+    open(&ws, "b.rs", Open::Tab, cx);
+    open(&ws, "c.rs", Open::Tab, cx);
+    let p = panes(&ws, cx)[0];
+    let moved = ws.read_with(cx, |ws, _| ws.pane_item(p, 2).unwrap().item_id());
+    // dropping on the right edge of its own pane splits it
+    ws.update_in(cx, |ws, window, cx| {
+        ws.move_tab_to_zone(moved, p, DropZone::Right, window, cx)
+    });
+    let ids = panes(&ws, cx);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(titles(&ws, ids[0], cx), ["a.rs", "b.rs"]);
+    assert_eq!(titles(&ws, ids[1], cx), ["c.rs"]);
+    // dragging the lone tab back into the first bar removes its pane
+    ws.update_in(cx, |ws, window, cx| {
+        ws.move_tab_to_bar(moved, ids[0], 0, window, cx)
+    });
+    assert_eq!(panes(&ws, cx), vec![ids[0]]);
+    assert_eq!(titles(&ws, ids[0], cx), ["c.rs", "a.rs", "b.rs"]);
+}
+
+#[gpui::test]
+fn focus_moves_by_geometry(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    open(&ws, "a.rs", Open::Tab, cx);
+    terminal(&ws, cx);
+    let ids = panes(&ws, cx);
+    ws.update_in(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(crate::FocusPaneLeft), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), ids[0]);
+    ws.update_in(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(crate::FocusPaneRight), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), ids[1]);
+}
+
+#[gpui::test]
+fn tab_shortcuts_stay_inside_the_pane(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    open(&ws, "a.rs", Open::Tab, cx);
+    open(&ws, "b.rs", Open::Tab, cx);
+    open(&ws, "c.rs", Open::Tab, cx);
+    let p = panes(&ws, cx)[0];
+    let active =
+        |ws: &Entity<Workspace>, cx: &mut Cx| ws.read_with(cx, |ws, _| ws.pane_active_ix(p));
+    assert_eq!(active(&ws, cx), Some(2));
+    ws.update_in(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(crate::NextTab), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(active(&ws, cx), Some(0));
+    ws.update_in(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(crate::ActivateTab(1)), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(active(&ws, cx), Some(1));
+}
+
+#[gpui::test]
+fn double_click_on_the_free_tab_bar_opens_an_empty_editor(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    open(&ws, "a.rs", Open::Tab, cx);
+    cx.run_until_parked();
+    // far right of the 34px bar is the free part
+    let position = point(px(900.), px(17.));
+    for count in [1, 2] {
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: count,
+        });
+    }
+    cx.run_until_parked();
+    let p = panes(&ws, cx)[0];
+    assert_eq!(titles(&ws, p, cx), ["a.rs", "untitled"]);
+}
+
+#[gpui::test]
+fn dragging_a_tab_onto_another_pane_edge_splits(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    open(&ws, "a.rs", Open::Tab, cx);
+    open(&ws, "b.rs", Open::Tab, cx);
+    cx.run_until_parked();
+    // grab the first tab and drop it near the bottom edge of the body
+    let size = cx.update(|window, _| window.viewport_size());
+    let (mid, bottom) = (f32::from(size.width) / 2., f32::from(size.height) - 10.);
+    let down = point(px(40.), px(17.));
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: down,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    for (x, y) in [(60., 60.), (mid, 300.), (mid, bottom - 40.), (mid, bottom)] {
+        cx.simulate_event(MouseMoveEvent {
+            position: point(px(x), px(y)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+        cx.run_until_parked();
+    }
+    cx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position: point(px(mid), px(bottom)),
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    });
+    cx.run_until_parked();
+    let ids = panes(&ws, cx);
+    assert_eq!(
+        ids.len(),
+        2,
+        "tab dropped on the bottom edge splits the pane"
+    );
+    assert_eq!(titles(&ws, ids[0], cx), ["b.rs"]);
+    assert_eq!(titles(&ws, ids[1], cx), ["a.rs"]);
+}

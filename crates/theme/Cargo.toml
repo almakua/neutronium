@@ -1,0 +1,9 @@
+[package]
+name = "theme"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+serde.workspace = true
+toml.workspace = true

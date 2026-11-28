@@ -1,0 +1,16 @@
+[package]
+name = "terminal"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+alacritty_terminal.workspace = true
+gpui.workspace = true
+theme.workspace = true
+workspace.workspace = true
+editor.workspace = true
+ipc.workspace = true
+regex.workspace = true
+libc.workspace = true
+futures.workspace = true
+polling.workspace = true

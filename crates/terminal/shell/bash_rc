@@ -1,0 +1,25 @@
+# neutronium shell integration, behaves like a login shell then adds the hook
+[ -f /etc/profile ] && . /etc/profile
+if [ -f "$HOME/.bash_profile" ]; then
+  . "$HOME/.bash_profile"
+elif [ -f "$HOME/.bash_login" ]; then
+  . "$HOME/.bash_login"
+elif [ -f "$HOME/.profile" ]; then
+  . "$HOME/.profile"
+elif [ -f "$HOME/.bashrc" ]; then
+  . "$HOME/.bashrc"
+fi
+
+# report the working directory with OSC 7 before every prompt
+__neutronium_osc7() {
+  local LC_ALL=C i c out=
+  for (( i = 0; i < ${#PWD}; i++ )); do
+    c=${PWD:i:1}
+    case $c in
+      [a-zA-Z0-9/._~-]) out+=$c ;;
+      *) out+=$(printf '%%%02X' "'$c") ;;
+    esac
+  done
+  printf '\e]7;file://%s%s\a' "${HOSTNAME}" "$out"
+}
+PROMPT_COMMAND="__neutronium_osc7${PROMPT_COMMAND:+;$PROMPT_COMMAND}"

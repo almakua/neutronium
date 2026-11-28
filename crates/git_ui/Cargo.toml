@@ -1,0 +1,16 @@
+[package]
+name = "git_ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+theme.workspace = true
+workspace.workspace = true
+editor.workspace = true
+files.workspace = true
+git.workspace = true
+futures.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

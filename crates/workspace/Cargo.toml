@@ -1,0 +1,11 @@
+[package]
+name = "workspace"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+theme.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

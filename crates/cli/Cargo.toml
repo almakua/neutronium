@@ -1,0 +1,11 @@
+[package]
+name = "cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "neu"
+path = "src/main.rs"
+
+[dependencies]
+ipc.workspace = true
