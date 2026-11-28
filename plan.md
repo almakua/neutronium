@@ -47,7 +47,7 @@ Core model: a window holds one **split tree** of **panes**; each pane has its ow
 6. **Search**: fuzzy file finder (cmd+p), find in files (cmd+shift+f), command palette (cmd+shift+p), go to line (ctrl+g)
 6.1 **Pane model rework**: per pane tab bars (no window tabs), smart target pane for files and terminals, single click preview in explorer, empty editor on cmd+n and tab bar double click, tab drag and drop
 7. **LSP**: completion, diagnostics, hover, go to definition, references, rename, code actions, format on save, inlay hints, signature help
-8. **Polish**: config/keymap customization, theme hot reload, performance pass (startup < 200ms, idle CPU ~0), packaging `.app`
+8. **Polish**: keymap customization, config and theme hot reload, theme picker, Catppuccin flavors, settings UI, session restore, performance pass (startup < 200ms, idle CPU ~0), `.app` + icon + DMG
 
 Every phase ends with `cargo build` and `cargo clippy` without warnings, plus unit tests for the non UI logic
 
@@ -62,6 +62,24 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 6 done: `nucleo-matcher` instead of `nucleo`, ctrl+g only in editor context, replaced open buffers stay dirty until saved
 - Phase 6.1 done: startup shows one empty pane with hints, explorer preview keeps focus in the tree, split/terminal fill the only empty pane, new tabs open after the active tab, cmd+\ on history opens an empty editor
 - Phase 7 done: cmd+click goes to definition only when a server serves the file (alt+click always adds a cursor), inlay hints off with soft wrap, back/forward only for LSP jumps, multi cursor completion inserts plain text on extra cursors
+
+## Phase 8: Polish (current)
+
+1. **Keymap**: `~/.config/neutronium/keymap.toml` with entries `{ key = "cmd-shift-k", action = "editor::DeleteLine", context = "Editor" }` and `action = ""` to unbind; merged over the built in defaults (keep defaults in one table in code so README, palette and keymap share it). Invalid entries produce a notice with the line, never a crash. Command palette shows the effective bindings. Command "Open keymap file" creates the file with a commented example
+2. **Hot reload**: watch `config.toml`, `keymap.toml` and `themes/` with `notify`; on change reparse and apply live (theme colors, fonts, sizes, soft wrap, sidebar position, inlay hints, LSP settings via `workspace/didChangeConfiguration`, keymap rebinding). Parse errors keep the previous config and show a notice
+3. **Themes**: add built in Catppuccin Latte, Frappé, Macchiato (official palettes, same mapping as Mocha, Latte as light). Theme picker `cmd+k cmd+t` in the shared picker with live preview while moving the selection, enter persists the choice to `config.toml` (edit only the `theme` key preserving the rest of the file with `toml_edit`), esc restores. Add the missing slots from 5.1 (italic comments flag, parameter color) and use them
+4. **Settings UI**: command "Settings" (cmd+,) opens a settings item in the target pane: sections Appearance (theme, UI font, editor font family/size, terminal font), Editor (soft wrap, inlay hints, format on save per language, follow active file), Terminal (scrollback, shell), Git (auto fetch), Layout (sidebar position). Controls write to `config.toml` via `toml_edit` (comments preserved) and hot reload applies them; button "Open config.toml" for the rest. Keep it simple and pretty: toggles, dropdowns, number steppers
+5. **Session restore**: per root, save the pane tree (split axes and ratios), each pane's tabs (editor path, scroll and cursor position, preview flag; terminal cwd; diff/history views with their args), active pane/tab, sidebar state, to `~/Library/Application Support/neutronium/sessions/<hash of root>.json` on change (debounced 1s) and on quit. Restore on launch for the root (terminals start a fresh shell in the saved cwd; untitled and dirty buffers: keep it simple, untitled buffers are not restored, quit confirm still protects dirty ones). Missing files are skipped. Config `restore_session = true`
+6. **Performance pass**: measure and report startup to first frame (target < 200ms release), memory with a big repo open, idle CPU with editor + terminal + LSP open, typing latency in a 50k line file, scrolling. Fix hotspots found (profiling with `cargo flamegraph` or `samply` if available, else timing logs removed afterwards). Release profile: `lto = "thin"`, `codegen-units = 1`, `opt-level = 3`, `strip = true`, `panic = "abort"` if nothing relies on unwinding
+7. **Packaging**: app icon (original design: a stylized neutron/atom mark in Catppuccin mauve on a dark rounded square, made as SVG, rendered to `.icns` with `sips`/`iconutil`), `Info.plist` (bundle id `me.mbianchi.neutronium`, version from Cargo, document types for text files so "Open with" works, high resolution), script `scripts/make-app.sh` that builds release, assembles `Neutronium.app` with `neutronium` and `neu` inside (`Contents/MacOS`), ad hoc codesign (`codesign -s -`), and creates `dist/Neutronium.dmg` with `hdiutil` (app + Applications symlink). `neu --install` must work from inside the bundle. `dist/` in .gitignore
+8. README: keymap, themes, settings, session, packaging
+
+### Acceptance
+
+- editing config/keymap/theme files applies live; theme picker previews and persists; settings UI changes persist and keep comments in config.toml
+- relaunching restores panes, tabs, cursors and terminal cwds
+- startup < 200ms in release, numbers reported; `scripts/make-app.sh` produces a working `.app` and `.dmg` that launch from Finder
+- clippy clean, tests pass (keymap merge, config edit preserving comments, session serialize/restore, theme lookup)
 
 ## Phase 7: LSP
 
