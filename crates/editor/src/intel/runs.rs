@@ -90,7 +90,10 @@ mod tests {
         let offsets = byte_offsets(&chars);
         let mut content = "let x = 1".to_string();
         let mut runs = vec![(0..9, style(1))];
-        let hints = [LineHint { col: 5, text: ": i32".into() }];
+        let hints = [LineHint {
+            col: 5,
+            text: ": i32".into(),
+        }];
         insert_hints(&mut content, &mut runs, &hints, &offsets, 0, style(2));
         assert_eq!(content, "let x: i32 = 1");
         assert_eq!(runs.len(), 3);
@@ -107,10 +110,22 @@ mod tests {
         let mut content = "bcd".to_string();
         let mut runs = Vec::new();
         let hints = [
-            LineHint { col: 0, text: "x".into() },
-            LineHint { col: 3, text: "<".into() },
-            LineHint { col: 4, text: "end".into() },
-            LineHint { col: 9, text: "gone".into() },
+            LineHint {
+                col: 0,
+                text: "x".into(),
+            },
+            LineHint {
+                col: 3,
+                text: "<".into(),
+            },
+            LineHint {
+                col: 4,
+                text: "end".into(),
+            },
+            LineHint {
+                col: 9,
+                text: "gone".into(),
+            },
         ];
         insert_hints(&mut content, &mut runs, &hints, &offsets, 2, style(2));
         assert_eq!(content, "b<cendd");
@@ -119,8 +134,14 @@ mod tests {
     #[test]
     fn width_counts_hints_before_the_column() {
         let hints = [
-            LineHint { col: 2, text: "ab".into() },
-            LineHint { col: 5, text: "c".into() },
+            LineHint {
+                col: 2,
+                text: "ab".into(),
+            },
+            LineHint {
+                col: 5,
+                text: "c".into(),
+            },
         ];
         assert_eq!(hint_cols_before(&hints, 2), 0);
         assert_eq!(hint_cols_before(&hints, 3), 2);

@@ -24,7 +24,6 @@ actions!(
     workspace,
     [
         NewFile,
-        NewTab,
         CloseTab,
         NextTab,
         PrevTab,
@@ -124,6 +123,8 @@ pub struct Workspace {
     // focus target while the only pane has no tabs
     empty_focus: FocusHandle,
     pub(crate) hint: Option<Hint>,
+    // cmd+p needs a root, the empty state dims it without one
+    has_root: bool,
 }
 
 impl Workspace {
@@ -136,6 +137,7 @@ impl Workspace {
             tab_scrolls: RefCell::default(),
             empty_focus: cx.focus_handle(),
             hint: None,
+            has_root: false,
         };
         window.focus(&this.empty_focus);
         this
@@ -426,15 +428,17 @@ impl Workspace {
         self.place(pane, item, false, true, window, cx);
     }
 
+    pub fn set_has_root(&mut self, has_root: bool, cx: &mut Context<Self>) {
+        if self.has_root != has_root {
+            self.has_root = has_root;
+            cx.notify();
+        }
+    }
+
     // an empty editor in the pane files would go to
     fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let item = self.new_empty(window, cx);
         self.open_item(item, Open::Tab, true, window, cx);
-    }
-
-    fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let pane = self.layout.active();
-        self.new_file_in(pane, window, cx);
     }
 
     // a second view on the active item when it can be shared, else an empty editor
@@ -854,10 +858,11 @@ impl Workspace {
     // rendering
 
     fn empty_state(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let hint = |keys: &'static str, what: &'static str| {
+        let hint = |keys: &'static str, what: &'static str, enabled: bool| {
             div()
                 .flex()
                 .gap_3()
+                .when(!enabled, |d| d.opacity(0.4))
                 .child(
                     div()
                         .w(px(90.))
@@ -882,10 +887,12 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(|this, _, window, _| window.focus(&this.empty_focus)),
             )
-            .child(hint("cmd+n", "new file"))
-            .child(hint("cmd+p", "open file"))
-            .child(hint("cmd+shift+p", "command palette"))
-            .child(hint("ctrl+`", "terminal"))
+            .child(hint("cmd+t", "new file", true))
+            .child(hint("cmd+n", "new window", true))
+            .child(hint("cmd+shift+o", "open folder", true))
+            .child(hint("cmd+p", "open file", self.has_root))
+            .child(hint("cmd+shift+p", "command palette", true))
+            .child(hint("ctrl+`", "terminal", true))
             .into_any_element()
     }
 
@@ -1075,7 +1082,6 @@ impl Render for Workspace {
             .size_full()
             .bg(theme.bg)
             .on_action(cx.listener(|this, _: &NewFile, window, cx| this.new_file(window, cx)))
-            .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| this.request_close_active(window, cx)),
             )

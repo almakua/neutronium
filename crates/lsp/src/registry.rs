@@ -52,7 +52,13 @@ pub fn default_commands(key: &str) -> Vec<Vec<String>> {
 fn markers(key: &str) -> &'static [&'static str] {
     match key {
         "rust" => &["Cargo.toml"],
-        "python" => &["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "pyrightconfig.json"],
+        "python" => &[
+            "pyproject.toml",
+            "setup.py",
+            "setup.cfg",
+            "requirements.txt",
+            "pyrightconfig.json",
+        ],
         "typescript" => &["tsconfig.json", "jsconfig.json", "package.json"],
         "go" => &["go.work", "go.mod"],
         _ => &[],
@@ -196,24 +202,42 @@ mod tests {
     fn format_on_save_defaults() {
         assert!(format_on_save("rust", None));
         assert!(!format_on_save("python", None));
-        let o = Override { format_on_save: Some(true), ..Default::default() };
+        let o = Override {
+            format_on_save: Some(true),
+            ..Default::default()
+        };
         assert!(format_on_save("python", Some(&o)));
-        let o = Override { enabled: Some(false), ..Default::default() };
+        let o = Override {
+            enabled: Some(false),
+            ..Default::default()
+        };
         assert!(!enabled(Some(&o)));
     }
 
     #[test]
     fn missing_server_names_what_was_tried() {
-        let o = Override { command: Some(vec!["definitely-not-installed-lsp".into()]), ..Default::default() };
-        assert_eq!(resolve_command("rust", Some(&o)).unwrap_err(), "definitely-not-installed-lsp");
-        let o = Override { command: Some(vec!["/bin/sh".into(), "-c".into()]), ..Default::default() };
+        let o = Override {
+            command: Some(vec!["definitely-not-installed-lsp".into()]),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_command("rust", Some(&o)).unwrap_err(),
+            "definitely-not-installed-lsp"
+        );
+        let o = Override {
+            command: Some(vec!["/bin/sh".into(), "-c".into()]),
+            ..Default::default()
+        };
         assert_eq!(resolve_command("rust", Some(&o)).unwrap()[0], "/bin/sh");
     }
 
     #[test]
     fn configuration_sections() {
         let s = json!({"rust-analyzer": {"check": {"command": "clippy"}}});
-        assert_eq!(section(&s, Some("rust-analyzer.check.command")), json!("clippy"));
+        assert_eq!(
+            section(&s, Some("rust-analyzer.check.command")),
+            json!("clippy")
+        );
         assert_eq!(section(&s, Some("other")), Value::Null);
         assert_eq!(section(&s, None), s);
     }

@@ -22,7 +22,7 @@ use state::State;
 use theme::{Config, Theme};
 use workspace::{
     ActivateTab, CloseTab, FocusPaneDown, FocusPaneLeft, FocusPaneRight, FocusPaneUp, ItemFactory,
-    NewFile, NewTab, NextTab, PrevTab, SplitDown, SplitRight,
+    NewFile, NextTab, PrevTab, SplitDown, SplitRight,
 };
 
 actions!(
@@ -41,6 +41,7 @@ actions!(
         GoToLine,
         ShowHistory,
         FileHistory,
+        NewWindow,
         NewTerminal,
         NewTerminalTab,
         OpenSettings,
@@ -138,7 +139,13 @@ fn main() {
         // every binding is registered, so this is the table user entries merge over
         keymap::snapshot_defaults(cx);
         reload::start(cx);
+        let factory: ItemFactory = Rc::new(|_, cx| Box::new(editor::Editor::empty(cx)));
 
+        // a window without a root, the app stays alive while any window remains
+        let new_window_factory = factory.clone();
+        cx.on_action(move |_: &NewWindow, cx| {
+            open_window(cx, None, Vec::new(), new_window_factory.clone());
+        });
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -162,6 +169,7 @@ fn main() {
         cx.set_menus(vec![Menu {
             name: "Neutronium".into(),
             items: vec![
+                MenuItem::action("New Window", NewWindow),
                 MenuItem::action("Settings...", OpenSettings),
                 MenuItem::separator(),
                 MenuItem::action("Quit Neutronium", Quit),
@@ -182,7 +190,6 @@ fn main() {
                     .last_root
                     .filter(|root| !had_args && root.is_dir())
             });
-        let factory: ItemFactory = Rc::new(|_, cx| Box::new(editor::Editor::empty(cx)));
         let first = open_window(cx, folder, files, factory.clone());
         cx.spawn(async move |cx| {
             let mut rx = rx;
@@ -202,7 +209,10 @@ fn open_window(
     files: Vec<PathSpec>,
     factory: ItemFactory,
 ) -> WindowHandle<Root> {
-    let bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
+    let mut bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
+    // cascade so a new window does not hide the previous one
+    let offset = px(26.) * cx.windows().len() as f32;
+    bounds.origin += point(offset, offset);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
@@ -324,8 +334,8 @@ fn bind_keys(cx: &mut App) {
         // ctrl-g is the terminal bell, so it only applies in editors
         KeyBinding::new("ctrl-g", GoToLine, Some("Editor")),
         KeyBinding::new("cmd-alt-h", FileHistory, None),
-        KeyBinding::new("cmd-n", NewFile, None),
-        KeyBinding::new("cmd-t", NewTab, None),
+        KeyBinding::new("cmd-n", NewWindow, None),
+        KeyBinding::new("cmd-t", NewFile, None),
         KeyBinding::new("cmd-w", CloseTab, None),
         KeyBinding::new("ctrl-`", NewTerminal, None),
         KeyBinding::new("cmd-shift-t", NewTerminalTab, None),

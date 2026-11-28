@@ -171,7 +171,13 @@ mod tests {
         assert_eq!(three.node, 1);
         assert_eq!(three.through.len(), 1);
         // its parent is already awaited in column 0, the line bends over to it
-        assert_eq!(three.down, vec![Lane { col: 0, color: four.color }]);
+        assert_eq!(
+            three.down,
+            vec![Lane {
+                col: 0,
+                color: four.color
+            }]
+        );
 
         let base = graph.push(oid(1), &[]);
         assert_eq!(base.node, 0);

@@ -82,7 +82,9 @@ impl HistoryView {
             input
         });
         let subscriptions = vec![
-            cx.subscribe(&filter, |this, _, _: &LineInputEvent, cx| this.filter_changed(cx)),
+            cx.subscribe(&filter, |this, _, _: &LineInputEvent, cx| {
+                this.filter_changed(cx)
+            }),
             cx.subscribe(&model, |this, model, _: &GitEvent, cx| {
                 let head = model.read(cx).head.oid;
                 this.load_refs(cx);
@@ -255,7 +257,12 @@ impl HistoryView {
                 })
                 .await;
             this.update(cx, |this, cx| {
-                if this.selected.and_then(|i| this.commits.get(i)).map(|c| c.oid) == Some(oid) {
+                if this
+                    .selected
+                    .and_then(|i| this.commits.get(i))
+                    .map(|c| c.oid)
+                    == Some(oid)
+                {
                     this.detail = detail;
                     cx.notify();
                 }
@@ -289,7 +296,8 @@ impl HistoryView {
         canvas(
             |_, _, _| (),
             move |bounds: Bounds<Pixels>, _, window, _| {
-                let x_of = |col: usize| bounds.left() + px(LANE_WIDTH * col as f32 + LANE_WIDTH / 2. + 2.);
+                let x_of =
+                    |col: usize| bounds.left() + px(LANE_WIDTH * col as f32 + LANE_WIDTH / 2. + 2.);
                 let top = bounds.top();
                 let mid = bounds.top() + bounds.size.height / 2.;
                 let bottom = bounds.bottom();
@@ -310,7 +318,11 @@ impl HistoryView {
                 };
                 for lane in &row.through {
                     if lane.col < MAX_DRAWN_LANES {
-                        stroke(point(x_of(lane.col), top), point(x_of(lane.col), bottom), lane.color);
+                        stroke(
+                            point(x_of(lane.col), top),
+                            point(x_of(lane.col), bottom),
+                            lane.color,
+                        );
                     }
                 }
                 let node_x = x_of(row.node.min(MAX_DRAWN_LANES - 1));
@@ -321,7 +333,11 @@ impl HistoryView {
                 }
                 for lane in &row.down {
                     if lane.col < MAX_DRAWN_LANES {
-                        stroke(point(node_x, mid), point(x_of(lane.col), bottom), lane.color);
+                        stroke(
+                            point(node_x, mid),
+                            point(x_of(lane.col), bottom),
+                            lane.color,
+                        );
                     }
                 }
                 let radius = px(4.);
@@ -364,7 +380,12 @@ impl HistoryView {
             .collect()
     }
 
-    fn render_commit_row(&mut self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_commit_row(
+        &mut self,
+        ix: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let commit = self.commits[ix].clone();
         let selected = self.selected == Some(ix);
         let now = SystemTime::now()
@@ -401,7 +422,13 @@ impl HistoryView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .children(pills)
-                    .child(div().min_w_0().truncate().text_color(theme.fg).child(commit.summary.clone())),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.fg)
+                            .child(commit.summary.clone()),
+                    ),
             )
             .child(
                 div()
@@ -449,7 +476,9 @@ impl HistoryView {
                 div()
                     .id(("parent", n))
                     .text_color(theme.accent)
-                    .when(target.is_some(), |d| d.cursor_pointer().hover(|s| s.underline()))
+                    .when(target.is_some(), |d| {
+                        d.cursor_pointer().hover(|s| s.underline())
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(ix) = target {
                             this.select(ix, true, cx)
@@ -532,17 +561,12 @@ impl HistoryView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_fg)
-                            .child(format!(
-                                "{} <{}>  {}",
-                                detail.author,
-                                detail.email,
-                                git::format_time(detail.time, detail.offset)
-                            )),
-                    )
+                    .child(div().text_xs().text_color(theme.muted_fg).child(format!(
+                        "{} <{}>  {}",
+                        detail.author,
+                        detail.email,
+                        git::format_time(detail.time, detail.offset)
+                    )))
                     .child(
                         div()
                             .flex()
@@ -553,7 +577,12 @@ impl HistoryView {
                             .child("parents")
                             .children(parents),
                     )
-                    .child(div().pt_1().text_color(theme.fg).child(detail.message.clone())),
+                    .child(
+                        div()
+                            .pt_1()
+                            .text_color(theme.fg)
+                            .child(detail.message.clone()),
+                    ),
             )
             .child(
                 div()
@@ -576,7 +605,11 @@ impl HistoryView {
             .into_any_element()
     }
 
-    fn render_toolbar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_toolbar(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let all = self.options.all;
         let scope = match &self.options.path {
             Some(path) => format!("History of {path}"),
@@ -597,7 +630,11 @@ impl HistoryView {
             .child(self.filter.clone())
             .child(text_button(
                 "history-scope",
-                if all { "All branches" } else { "Current branch" },
+                if all {
+                    "All branches"
+                } else {
+                    "Current branch"
+                },
                 true,
                 theme,
                 cx.listener(|this, _, _, cx| this.toggle_all(cx)),
@@ -622,10 +659,9 @@ impl Item for HistoryView {
         match &self.options.path {
             Some(path) => format!(
                 "History: {}",
-                Path::new(path).file_name().map_or_else(
-                    || path.clone(),
-                    |n| n.to_string_lossy().into_owned()
-                )
+                Path::new(path)
+                    .file_name()
+                    .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned())
             )
             .into(),
             None => "History".into(),
@@ -724,7 +760,11 @@ mod tests {
         let mut stream = String::new();
         let mut mark = 0;
         let mut tick = 1_700_000_000;
-        let mut commit = |stream: &mut String, branch: &str, message: String, parents: &[usize], file: &str| {
+        let mut commit = |stream: &mut String,
+                          branch: &str,
+                          message: String,
+                          parents: &[usize],
+                          file: &str| {
             mark += 1;
             tick += 60;
             stream.push_str(&format!(
@@ -738,7 +778,10 @@ mod tests {
                 stream.push_str(&format!("merge :{other}\n"));
             }
             let body = format!("v{mark}\n");
-            stream.push_str(&format!("M 100644 inline {file}\ndata {}\n{body}\n", body.len()));
+            stream.push_str(&format!(
+                "M 100644 inline {file}\ndata {}\n{body}\n",
+                body.len()
+            ));
             mark
         };
         let head = git(&dir, &["rev-parse", "HEAD"]);
@@ -746,10 +789,28 @@ mod tests {
         let mut main = commit(&mut stream, "gen", "gen root".into(), &[], "g0.txt");
         for i in 1..count {
             if i % 10 == 0 {
-                let side = commit(&mut stream, "side", format!("side {i}"), &[main], &format!("s{i}.txt"));
-                main = commit(&mut stream, "gen", format!("merge {i}"), &[main, side], &format!("m{i}.txt"));
+                let side = commit(
+                    &mut stream,
+                    "side",
+                    format!("side {i}"),
+                    &[main],
+                    &format!("s{i}.txt"),
+                );
+                main = commit(
+                    &mut stream,
+                    "gen",
+                    format!("merge {i}"),
+                    &[main, side],
+                    &format!("m{i}.txt"),
+                );
             } else {
-                main = commit(&mut stream, "gen", format!("work {i}"), &[main], &format!("g{}.txt", i % 7));
+                main = commit(
+                    &mut stream,
+                    "gen",
+                    format!("work {i}"),
+                    &[main],
+                    &format!("g{}.txt", i % 7),
+                );
             }
         }
         stream.push_str("done\n");
@@ -774,7 +835,8 @@ mod tests {
     async fn pages_graph_detail_and_filters(cx: &mut TestAppContext) {
         let dir = history_repo(1000);
         let view = open(&dir, None, cx);
-        let (loaded, graph, done) = view.read_with(cx, |v, _| (v.commits.len(), v.graph.len(), v.done));
+        let (loaded, graph, done) =
+            view.read_with(cx, |v, _| (v.commits.len(), v.graph.len(), v.done));
         assert_eq!(loaded, PAGE);
         assert_eq!(graph, PAGE);
         assert!(!done);
@@ -796,7 +858,9 @@ mod tests {
         assert!(lanes >= 2);
         // pills for HEAD and the tag are known
         let head = view.read_with(cx, |v, _| v.commits[0].oid);
-        let labels = view.read_with(cx, |v, _| v.refs.get(&head).cloned()).unwrap();
+        let labels = view
+            .read_with(cx, |v, _| v.refs.get(&head).cloned())
+            .unwrap();
         assert!(labels.iter().any(|l| l.kind == RefKind::Head));
         assert!(view.read_with(cx, |v, _| v.refs.values().flatten().any(|l| l.name == "v1")));
 
@@ -808,7 +872,9 @@ mod tests {
         assert_eq!(view.read_with(cx, |v, _| v.selected), Some(1));
 
         // filtering restarts the walk and drops the graph
-        view.update(cx, |v, cx| v.filter.update(cx, |f, cx| f.set_text("merge 500", cx)));
+        view.update(cx, |v, cx| {
+            v.filter.update(cx, |f, cx| f.set_text("merge 500", cx))
+        });
         settle(cx);
         let (count, filtered) = view.read_with(cx, |v, _| (v.commits.len(), v.options.filtered()));
         assert!(filtered);
@@ -828,10 +894,14 @@ mod tests {
         git(&dir, &["add", "-A"]);
         git(&dir, &["commit", "-q", "-m", "touch main"]);
         let view = open(&dir, Some("main.rs"), cx);
-        let summaries: Vec<String> =
-            view.read_with(cx, |v, _| v.commits.iter().map(|c| c.summary.clone()).collect());
+        let summaries: Vec<String> = view.read_with(cx, |v, _| {
+            v.commits.iter().map(|c| c.summary.clone()).collect()
+        });
         assert_eq!(summaries, ["touch main", "initial"]);
-        assert_eq!(view.read_with(cx, |v, cx| v.title(cx).to_string()), "History: main.rs");
+        assert_eq!(
+            view.read_with(cx, |v, cx| v.title(cx).to_string()),
+            "History: main.rs"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

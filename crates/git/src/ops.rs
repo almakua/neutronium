@@ -94,7 +94,11 @@ pub fn delete_branch(workdir: &Path, name: &str, force: bool) -> Done {
 }
 
 pub fn fetch(workdir: &Path, progress: impl FnMut(&str)) -> Done {
-    unit(run_streaming(workdir, &["fetch", "--all", "--prune"], progress))
+    unit(run_streaming(
+        workdir,
+        &["fetch", "--all", "--prune"],
+        progress,
+    ))
 }
 
 pub fn pull(workdir: &Path, progress: impl FnMut(&str)) -> Done {
@@ -102,12 +106,7 @@ pub fn pull(workdir: &Path, progress: impl FnMut(&str)) -> Done {
 }
 
 // a branch without an upstream is published to origin and tracked
-pub fn push(
-    workdir: &Path,
-    branch: &str,
-    has_upstream: bool,
-    progress: impl FnMut(&str),
-) -> Done {
+pub fn push(workdir: &Path, branch: &str, has_upstream: bool, progress: impl FnMut(&str)) -> Done {
     let args: Vec<&str> = if has_upstream {
         vec!["push", "--progress"]
     } else {

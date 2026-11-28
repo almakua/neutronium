@@ -181,7 +181,10 @@ mod tests {
         );
         assert!(!config.inlay_hints);
         let rust = &config.lsp["rust"];
-        assert_eq!(rust.command.as_deref(), Some(&["ra".to_string(), "-v".to_string()][..]));
+        assert_eq!(
+            rust.command.as_deref(),
+            Some(&["ra".to_string(), "-v".to_string()][..])
+        );
         assert_eq!(rust.format_on_save, Some(false));
         assert!(rust.settings.is_some());
         assert_eq!(config.lsp["python"].enabled, Some(false));

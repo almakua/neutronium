@@ -1,8 +1,8 @@
 use std::{ops::Range, time::Duration};
 
 use gpui::{
-    AnyElement, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, Styled,
-    Subscription, Window, div, px,
+    AnyElement, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Styled, Subscription, Window, div, px,
 };
 use lsp::{
     position::to_position,
@@ -50,10 +50,13 @@ impl Editor {
             self.show_rename_input(word, old, window, cx);
             return;
         }
-        let pending = handle.client.request::<PrepareRenameRequest>(TextDocumentPositionParams::new(
-            TextDocumentIdentifier::new(lsp::uri::from_path(&handle.path)),
-            to_position(text.rope(), head, handle.enc),
-        ));
+        let pending =
+            handle
+                .client
+                .request::<PrepareRenameRequest>(TextDocumentPositionParams::new(
+                    TextDocumentIdentifier::new(lsp::uri::from_path(&handle.path)),
+                    to_position(text.rope(), head, handle.enc),
+                ));
         let client = handle.client.clone();
         let enc = handle.enc;
         cx.spawn_in(window, async move |this, cx| {
@@ -62,13 +65,16 @@ impl Editor {
                 let text = this.text(cx);
                 let (range, placeholder) = match result {
                     Some(Ok(Some(PrepareRenameResponse::Range(r)))) => (Some(r), None),
-                    Some(Ok(Some(PrepareRenameResponse::RangeWithPlaceholder { range, placeholder }))) => {
-                        (Some(range), Some(placeholder))
-                    }
+                    Some(Ok(Some(PrepareRenameResponse::RangeWithPlaceholder {
+                        range,
+                        placeholder,
+                    }))) => (Some(range), Some(placeholder)),
                     Some(Ok(Some(PrepareRenameResponse::DefaultBehavior { .. }))) => (None, None),
                     _ => {
                         if let Some(store) = super::store(cx) {
-                            store.update(cx, |s, cx| s.show_notice("Cannot rename here".into(), false, cx));
+                            store.update(cx, |s, cx| {
+                                s.show_notice("Cannot rename here".into(), false, cx)
+                            });
                         }
                         return;
                     }
@@ -88,7 +94,13 @@ impl Editor {
         .detach();
     }
 
-    fn show_rename_input(&mut self, range: Range<usize>, old: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_rename_input(
+        &mut self,
+        range: Range<usize>,
+        old: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if range.is_empty() {
             return;
         }
@@ -101,7 +113,12 @@ impl Editor {
         });
         let subscription = cx.observe(&input, |_, _, cx| cx.notify());
         window.focus(&input.read(cx).focus_handle(cx));
-        self.lsp.rename = Some(RenameState { input, range, old, _subscription: subscription });
+        self.lsp.rename = Some(RenameState {
+            input,
+            range,
+            old,
+            _subscription: subscription,
+        });
         cx.notify();
     }
 
@@ -154,7 +171,11 @@ impl Editor {
         .detach();
     }
 
-    pub(crate) fn render_rename(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_rename(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let state = self.lsp.rename.as_ref()?;
         let text = self.text(cx);
         let origin = self.offset_point(state.range.start.min(text.len()), &text);

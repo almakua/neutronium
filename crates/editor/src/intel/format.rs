@@ -37,7 +37,12 @@ impl Editor {
 
     // formats the document, or the selection when there is one and the server can do it.
     // Resolves to false when nothing was formatted
-    pub(crate) fn format_task(&mut self, limit: Duration, selection: bool, cx: &mut Context<Self>) -> Task<bool> {
+    pub(crate) fn format_task(
+        &mut self,
+        limit: Duration,
+        selection: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
         let Some(handle) = self.lsp_handle(cx) else {
             return Task::ready(false);
         };

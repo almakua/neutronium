@@ -1,7 +1,7 @@
 use git::{Change, Status};
 use gpui::{
-    App, ClickEvent, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, Window, div, px, svg,
+    App, ClickEvent, Hsla, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
 use theme::Theme;
 

@@ -193,6 +193,22 @@ fn only_terminals_open_a_split_for_files(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn cmd_t_follows_the_target_pane_rule(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    open(&ws, "a.rs", Open::Tab, cx);
+    terminal(&ws, cx);
+    let ids = panes(&ws, cx);
+    // the terminal pane is active, the new file goes to the editor pane
+    ws.update_in(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(crate::NewFile), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(panes(&ws, cx).len(), 2);
+    assert_eq!(titles(&ws, ids[0], cx), ["a.rs", "untitled"]);
+    assert_eq!(titles(&ws, ids[1], cx), ["term"]);
+}
+
+#[gpui::test]
 fn preview_is_replaced_and_kept_on_edit(cx: &mut TestAppContext) {
     let (ws, cx) = setup(cx);
     open(&ws, "keep.rs", Open::Tab, cx);
@@ -386,7 +402,11 @@ fn another(cx: &mut Cx) -> Entity<Workspace> {
 }
 
 // the tabs of a saved pane as test items named after their path
-fn rebuild(saved: &crate::SavedLayout, skip: &str, cx: &mut Cx) -> Vec<Vec<Option<Box<dyn ItemHandle>>>> {
+fn rebuild(
+    saved: &crate::SavedLayout,
+    skip: &str,
+    cx: &mut Cx,
+) -> Vec<Vec<Option<Box<dyn ItemHandle>>>> {
     saved
         .items()
         .map(|items| {
@@ -412,7 +432,9 @@ fn a_snapshot_restores_panes_ratios_tabs_and_the_active_one(cx: &mut TestAppCont
     open(&ws, "volatile", Open::Tab, cx);
     terminal(&ws, cx);
     let c = item("c.rs", false, cx);
-    ws.update_in(cx, |ws, window, cx| ws.split_item(c, Axis::Vertical, window, cx));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.split_item(c, Axis::Vertical, window, cx)
+    });
     // select the first tab of the first pane again
     let ids = panes(&ws, cx);
     ws.update_in(cx, |ws, window, cx| ws.activate_tab(ids[0], 0, window, cx));
@@ -435,7 +457,10 @@ fn a_snapshot_restores_panes_ratios_tabs_and_the_active_one(cx: &mut TestAppCont
     assert_eq!(titles(&fresh, ids[1], cx), ["term"]);
     assert_eq!(titles(&fresh, ids[2], cx), ["c.rs"]);
     assert_eq!(fresh.read_with(cx, |ws, _| ws.preview_ix(ids[0])), Some(1));
-    assert_eq!(fresh.read_with(cx, |ws, _| ws.pane_active_ix(ids[0])), Some(0));
+    assert_eq!(
+        fresh.read_with(cx, |ws, _| ws.pane_active_ix(ids[0])),
+        Some(0)
+    );
     assert_eq!(fresh.read_with(cx, |ws, _| ws.active_pane()), ids[0]);
     let again = fresh.read_with(cx, |ws, cx| ws.snapshot(cx));
     assert_eq!(again, saved);
@@ -450,7 +475,9 @@ fn tabs_that_fail_to_restore_are_skipped_and_empty_panes_dropped(cx: &mut TestAp
     open(&ws, "a.rs", Open::Tab, cx);
     open(&ws, "b.rs", Open::Tab, cx);
     let c = item("c.rs", false, cx);
-    ws.update_in(cx, |ws, window, cx| ws.split_item(c, Axis::Horizontal, window, cx));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.split_item(c, Axis::Horizontal, window, cx)
+    });
     let ids = panes(&ws, cx);
     ws.update_in(cx, |ws, window, cx| ws.activate_tab(ids[0], 0, window, cx));
     let saved = ws.read_with(cx, |ws, cx| ws.snapshot(cx));
@@ -461,7 +488,10 @@ fn tabs_that_fail_to_restore_are_skipped_and_empty_panes_dropped(cx: &mut TestAp
     assert!(fresh.update_in(cx, |ws, window, cx| ws.restore(&saved, handles, window, cx)));
     let ids = panes(&fresh, cx);
     assert_eq!(titles(&fresh, ids[0], cx), ["b.rs"]);
-    assert_eq!(fresh.read_with(cx, |ws, _| ws.pane_active_ix(ids[0])), Some(0));
+    assert_eq!(
+        fresh.read_with(cx, |ws, _| ws.pane_active_ix(ids[0])),
+        Some(0)
+    );
 
     // a pane left without tabs disappears
     let fresh = another(cx);

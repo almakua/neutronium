@@ -95,7 +95,11 @@ impl Buffer {
     }
 
     // applies edits (char ranges, sorted, not overlapping) as one undoable step
-    pub fn replace_ranges(&mut self, edits: &[(Range<usize>, String)], cx: &mut Context<Self>) -> bool {
+    pub fn replace_ranges(
+        &mut self,
+        edits: &[(Range<usize>, String)],
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(first) = edits.first() else {
             return false;
         };

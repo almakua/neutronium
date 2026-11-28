@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Styled, UnderlineStyle, div, px,
+    AnyElement, Context, Hsla, InteractiveElement, IntoElement, ParentElement, Styled,
+    UnderlineStyle, div, px,
 };
 use lsp::{
     Encoding,
@@ -12,7 +12,10 @@ use lsp::{
 use ropey::Rope;
 use theme::Theme;
 
-use crate::{Editor, Text, selection::{Selection, SelectionSet}};
+use crate::{
+    Editor, Text,
+    selection::{Selection, SelectionSet},
+};
 
 // most severe first, so `min` picks the worst
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -193,9 +196,16 @@ impl Editor {
         }
         let head = self.selections.primary().head;
         let target = if forward {
-            diags.iter().find(|d| d.range.start > head).or(diags.first())
+            diags
+                .iter()
+                .find(|d| d.range.start > head)
+                .or(diags.first())
         } else {
-            diags.iter().rev().find(|d| d.range.start < head).or(diags.last())
+            diags
+                .iter()
+                .rev()
+                .find(|d| d.range.start < head)
+                .or(diags.last())
         };
         if let Some(d) = target {
             let at = d.range.start;

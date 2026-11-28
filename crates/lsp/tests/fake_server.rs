@@ -62,7 +62,8 @@ fn negotiates_encoding_and_syncs_text() {
             json!({"textDocument": {"uri": file, "version": doc.version}, "contentChanges": changes}),
         );
     }
-    let answer = block_on(client.request_raw("fake/text", json!({"textDocument": {"uri": file}}))).unwrap();
+    let answer =
+        block_on(client.request_raw("fake/text", json!({"textDocument": {"uri": file}}))).unwrap();
     assert_eq!(answer["text"], local.to_string());
 }
 
@@ -87,7 +88,8 @@ fn typed_requests_and_cancellation() {
     let id = slow.id;
     client.cancel(id);
     assert!(matches!(block_on(slow), Err(RequestError::Closed)));
-    let again = block_on(client.request_raw("fake/text", json!({"textDocument": {"uri": "file:///x"}})));
+    let again =
+        block_on(client.request_raw("fake/text", json!({"textDocument": {"uri": "file:///x"}})));
     assert!(again.is_ok());
 }
 
@@ -97,7 +99,9 @@ fn server_requests_are_answered() {
     initialize(&client);
     let pending = client.request_raw("fake/ask", json!({}));
     let request = block_on(events.next()).unwrap();
-    let Incoming::Request { id, method, .. } = request else { panic!("expected a request") };
+    let Incoming::Request { id, method, .. } = request else {
+        panic!("expected a request")
+    };
     assert_eq!(method, "workspace/configuration");
     client.respond(id, json!([{"answer": 42}]));
     assert_eq!(block_on(pending).unwrap(), json!([{"answer": 42}]));
@@ -123,7 +127,10 @@ fn crash_fails_pending_and_reports_exit() {
     }
     assert!(client.is_closed());
     // requests on a dead client fail fast
-    assert!(matches!(block_on(client.request_raw("x", json!({}))), Err(RequestError::Closed)));
+    assert!(matches!(
+        block_on(client.request_raw("x", json!({}))),
+        Err(RequestError::Closed)
+    ));
 }
 
 #[test]

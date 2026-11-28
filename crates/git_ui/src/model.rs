@@ -49,7 +49,8 @@ pub fn sections(status: &RepoStatus) -> Sections {
     let mut out = Sections::default();
     for entry in &status.entries {
         if entry.unstaged == Some(Change::Conflicted) {
-            out.conflicts.push(Entry::new(&entry.path, Change::Conflicted));
+            out.conflicts
+                .push(Entry::new(&entry.path, Change::Conflicted));
             continue;
         }
         if let Some(change) = entry.staged {
@@ -416,7 +417,17 @@ mod tests {
             "{}-remote.git",
             dir.file_name().unwrap().to_string_lossy()
         ));
-        git(&dir, &["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]);
+        git(
+            &dir,
+            &[
+                "init",
+                "-q",
+                "--bare",
+                "-b",
+                "main",
+                remote.to_str().unwrap(),
+            ],
+        );
         git(&dir, &["remote", "add", "origin", remote.to_str().unwrap()]);
         init_theme(cx);
         let root = dir.clone();
@@ -445,7 +456,10 @@ mod tests {
         assert_eq!(model.read_with(cx, |m, _| m.head.ahead), 0);
 
         // a broken remote surfaces git's message in a dismissable notice
-        git(&dir, &["remote", "set-url", "origin", "/nonexistent/repo.git"]);
+        git(
+            &dir,
+            &["remote", "set-url", "origin", "/nonexistent/repo.git"],
+        );
         model.update(cx, |m, cx| m.fetch(cx));
         settle(cx);
         let notice = model.read_with(cx, |m, _| m.notice.clone()).unwrap();

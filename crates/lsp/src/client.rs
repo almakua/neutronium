@@ -52,7 +52,9 @@ impl RequestError {
             RequestError::Closed => true,
             RequestError::Rpc(e) => matches!(
                 e.code,
-                RpcError::REQUEST_CANCELLED | RpcError::CONTENT_MODIFIED | RpcError::SERVER_CANCELLED
+                RpcError::REQUEST_CANCELLED
+                    | RpcError::CONTENT_MODIFIED
+                    | RpcError::SERVER_CANCELLED
             ),
             RequestError::Decode(_) => false,
         }
@@ -72,9 +74,16 @@ impl fmt::Display for RequestError {
 // what the server sends on its own
 #[derive(Debug)]
 pub enum Incoming {
-    Notification { method: String, params: Value },
+    Notification {
+        method: String,
+        params: Value,
+    },
     // answer with `Client::respond` using the same id
-    Request { id: Value, method: String, params: Value },
+    Request {
+        id: Value,
+        method: String,
+        params: Value,
+    },
     // the process ended, with its exit code when known
     Exited(Option<i32>),
 }
@@ -308,7 +317,9 @@ impl Client {
     }
 
     pub fn respond_error(&self, id: Value, code: i64, message: &str) {
-        self.send(&json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}));
+        self.send(
+            &json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}),
+        );
     }
 
     // shutdown request and exit notification, then the process is killed if it lingers

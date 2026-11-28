@@ -5,7 +5,10 @@ use lsp_types::{
 };
 use ropey::Rope;
 
-use crate::{position::{Encoding, to_offset}, uri};
+use crate::{
+    position::{Encoding, to_offset},
+    uri,
+};
 
 // a change of a workspace edit, in the order the server listed them
 #[derive(Clone, Debug, PartialEq)]
@@ -72,7 +75,10 @@ pub fn changes(edit: &WorkspaceEdit) -> Vec<Change> {
                 entries.sort_by_key(|(u, _)| u.as_str().to_string());
                 for (u, edits) in entries {
                     if let Some(path) = uri::to_path(u) {
-                        out.push(Change::Edit { path, edits: edits.clone() });
+                        out.push(Change::Edit {
+                            path,
+                            edits: edits.clone(),
+                        });
                     }
                 }
             }
@@ -82,7 +88,11 @@ pub fn changes(edit: &WorkspaceEdit) -> Vec<Change> {
 }
 
 // char ranges against `rope`, sorted, overlapping edits dropped
-pub fn to_char_edits(rope: &Rope, edits: &[TextEdit], enc: Encoding) -> Vec<(Range<usize>, String)> {
+pub fn to_char_edits(
+    rope: &Rope,
+    edits: &[TextEdit],
+    enc: Encoding,
+) -> Vec<(Range<usize>, String)> {
     let mut out: Vec<(Range<usize>, String)> = edits
         .iter()
         .map(|e| {
@@ -122,14 +132,21 @@ mod tests {
     use std::{collections::HashMap, str::FromStr};
 
     fn te(l0: u32, c0: u32, l1: u32, c1: u32, text: &str) -> TextEdit {
-        TextEdit::new(R::new(Position::new(l0, c0), Position::new(l1, c1)), text.into())
+        TextEdit::new(
+            R::new(Position::new(l0, c0), Position::new(l1, c1)),
+            text.into(),
+        )
     }
 
     #[test]
     fn applies_edits_in_original_coordinates() {
         let out = apply_to_string(
             "let foo = foo + 1;\nfoo()",
-            &[te(1, 0, 1, 3, "bar"), te(0, 4, 0, 7, "bar"), te(0, 10, 0, 13, "bar")],
+            &[
+                te(1, 0, 1, 3, "bar"),
+                te(0, 4, 0, 7, "bar"),
+                te(0, 10, 0, 13, "bar"),
+            ],
             Encoding::Utf16,
         );
         assert_eq!(out, "let bar = bar + 1;\nbar()");
@@ -144,8 +161,19 @@ mod tests {
     #[test]
     fn overlapping_edits_are_dropped_and_crlf_normalized() {
         let rope = Rope::from_str("abcdef");
-        let edits = to_char_edits(&rope, &[te(0, 0, 0, 4, "X"), te(0, 2, 0, 5, "Y"), te(0, 5, 0, 6, "a\r\nb")], Encoding::Utf8);
-        assert_eq!(edits, vec![(0..4, "X".to_string()), (5..6, "a\nb".to_string())]);
+        let edits = to_char_edits(
+            &rope,
+            &[
+                te(0, 0, 0, 4, "X"),
+                te(0, 2, 0, 5, "Y"),
+                te(0, 5, 0, 6, "a\r\nb"),
+            ],
+            Encoding::Utf8,
+        );
+        assert_eq!(
+            edits,
+            vec![(0..4, "X".to_string()), (5..6, "a\nb".to_string())]
+        );
     }
 
     #[test]
@@ -154,17 +182,26 @@ mod tests {
         let uri = Uri::from_str("file:///a/b.rs").unwrap();
         let mut map = HashMap::new();
         map.insert(uri.clone(), vec![te(0, 0, 0, 1, "x")]);
-        let simple = WorkspaceEdit { changes: Some(map), ..Default::default() };
+        let simple = WorkspaceEdit {
+            changes: Some(map),
+            ..Default::default()
+        };
         assert_eq!(changes(&simple).len(), 1);
 
         let doc = TextDocumentEdit {
-            text_document: lsp_types::OptionalVersionedTextDocumentIdentifier { uri: uri.clone(), version: Some(1) },
+            text_document: lsp_types::OptionalVersionedTextDocumentIdentifier {
+                uri: uri.clone(),
+                version: Some(1),
+            },
             edits: vec![OneOf::Left(te(0, 0, 0, 1, "x"))],
         };
         let rich = WorkspaceEdit {
             document_changes: Some(DocumentChanges::Operations(vec![
                 DocumentChangeOperation::Edit(doc),
-                DocumentChangeOperation::Op(ResourceOp::Delete(lsp_types::DeleteFile { uri, options: None })),
+                DocumentChangeOperation::Op(ResourceOp::Delete(lsp_types::DeleteFile {
+                    uri,
+                    options: None,
+                })),
             ])),
             ..Default::default()
         };

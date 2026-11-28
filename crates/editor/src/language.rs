@@ -259,7 +259,10 @@ mod tests {
         assert_eq!(Slot::from_capture("keyword.control"), Some(Slot::Keyword));
         assert_eq!(Slot::from_capture("function.macro"), Some(Slot::Function));
         assert_eq!(Slot::from_capture("text.title"), Some(Slot::Keyword));
-        assert_eq!(Slot::from_capture("variable.parameter"), Some(Slot::Parameter));
+        assert_eq!(
+            Slot::from_capture("variable.parameter"),
+            Some(Slot::Parameter)
+        );
         assert_eq!(Slot::from_capture("variable.builtin"), Some(Slot::Variable));
         assert_eq!(Slot::from_capture("spell"), None);
     }

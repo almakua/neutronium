@@ -125,12 +125,18 @@ mod tests {
         let rope = Rope::from_str(TEXT);
         // line 0 is 5 chars, the terminator is not addressable
         assert_eq!(to_offset(&rope, Position::new(0, 99), Encoding::Utf16), 5);
-        assert_eq!(to_offset(&rope, Position::new(9, 0), Encoding::Utf16), rope.len_chars());
+        assert_eq!(
+            to_offset(&rope, Position::new(9, 0), Encoding::Utf16),
+            rope.len_chars()
+        );
     }
 
     #[test]
     fn negotiation_defaults_to_utf16() {
         assert_eq!(Encoding::from_kind(None), Encoding::Utf16);
-        assert_eq!(Encoding::from_kind(Some(&PositionEncodingKind::UTF8)), Encoding::Utf8);
+        assert_eq!(
+            Encoding::from_kind(Some(&PositionEncodingKind::UTF8)),
+            Encoding::Utf8
+        );
     }
 }

@@ -288,7 +288,10 @@ impl Repo {
     }
 
     fn commit_blobs(&self, oid: Oid, path: &Path) -> Result<BlobPair, String> {
-        let commit = self.repo.find_commit(oid).map_err(|e| e.message().to_string())?;
+        let commit = self
+            .repo
+            .find_commit(oid)
+            .map_err(|e| e.message().to_string())?;
         let new = self.blob_at(&commit.tree().map_err(|e| e.message().to_string())?, path);
         let old = match commit.parent(0) {
             Ok(parent) => {

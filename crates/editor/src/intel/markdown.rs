@@ -54,7 +54,10 @@ pub fn parse(source: &str) -> Vec<Block> {
                 }
                 text.push(next);
             }
-            blocks.push(Block::Code { lang, text: text.join("\n") });
+            blocks.push(Block::Code {
+                lang,
+                text: text.join("\n"),
+            });
             continue;
         }
         if trimmed.is_empty() {
@@ -64,7 +67,10 @@ pub fn parse(source: &str) -> Vec<Block> {
         let hashes = trimmed.chars().take_while(|c| *c == '#').count();
         if (1..=6).contains(&hashes) && trimmed[hashes..].starts_with(' ') {
             flush(&mut para, &mut blocks);
-            blocks.push(Block::Heading(hashes as u8, inline(trimmed[hashes..].trim())));
+            blocks.push(Block::Heading(
+                hashes as u8,
+                inline(trimmed[hashes..].trim()),
+            ));
             continue;
         }
         let rule = trimmed.len() >= 3
@@ -81,7 +87,9 @@ pub fn parse(source: &str) -> Vec<Block> {
             .find_map(|m| trimmed.strip_prefix(m))
             .or_else(|| {
                 let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
-                (digits > 0).then(|| trimmed[digits..].strip_prefix(". ")).flatten()
+                (digits > 0)
+                    .then(|| trimmed[digits..].strip_prefix(". "))
+                    .flatten()
             });
         if let Some(rest) = item {
             flush(&mut para, &mut blocks);
@@ -140,11 +148,18 @@ pub fn inline(text: &str) -> Vec<Inline> {
                     Some(end)
                         if ok
                             && !rest.starts_with(' ')
-                            && boundary(&chars, i + marker + rest[..end].chars().count() + marker) =>
+                            && boundary(
+                                &chars,
+                                i + marker + rest[..end].chars().count() + marker,
+                            ) =>
                     {
                         flush(&mut buf, &mut out);
                         let inner = inline(&rest[..end]);
-                        out.push(if double { Inline::Bold(inner) } else { Inline::Italic(inner) });
+                        out.push(if double {
+                            Inline::Bold(inner)
+                        } else {
+                            Inline::Italic(inner)
+                        });
                         i += marker + rest[..end].chars().count() + marker;
                     }
                     _ => {
@@ -163,9 +178,20 @@ pub fn inline(text: &str) -> Vec<Inline> {
                     Some((close, end)) => {
                         flush(&mut buf, &mut out);
                         let label = rest[..close].to_string();
-                        let url = rest[close + 2..close + 2 + end].split(' ').next().unwrap_or("").to_string();
-                        out.push(Inline::Link { text: label.clone(), url });
-                        i += 1 + label.chars().count() + 2 + rest[close + 2..close + 2 + end].chars().count() + 1;
+                        let url = rest[close + 2..close + 2 + end]
+                            .split(' ')
+                            .next()
+                            .unwrap_or("")
+                            .to_string();
+                        out.push(Inline::Link {
+                            text: label.clone(),
+                            url,
+                        });
+                        i += 1
+                            + label.chars().count()
+                            + 2
+                            + rest[close + 2..close + 2 + end].chars().count()
+                            + 1;
                     }
                     None => {
                         buf.push(c);
@@ -207,11 +233,17 @@ fn lay(inlines: &[Inline], theme: &Theme, base: HighlightStyle, laid: &mut Laid)
                 ));
             }
             Inline::Bold(inner) => {
-                let style = HighlightStyle { font_weight: Some(FontWeight::BOLD), ..base };
+                let style = HighlightStyle {
+                    font_weight: Some(FontWeight::BOLD),
+                    ..base
+                };
                 lay(inner, theme, style, laid);
             }
             Inline::Italic(inner) => {
-                let style = HighlightStyle { font_style: Some(FontStyle::Italic), ..base };
+                let style = HighlightStyle {
+                    font_style: Some(FontStyle::Italic),
+                    ..base
+                };
                 lay(inner, theme, style, laid);
             }
             Inline::Link { text, url } => {
@@ -239,7 +271,11 @@ fn lay(inlines: &[Inline], theme: &Theme, base: HighlightStyle, laid: &mut Laid)
 }
 
 fn prose(id: usize, inlines: &[Inline], theme: &Theme, base: HighlightStyle) -> AnyElement {
-    let mut laid = Laid { text: String::new(), runs: Vec::new(), links: Vec::new() };
+    let mut laid = Laid {
+        text: String::new(),
+        runs: Vec::new(),
+        links: Vec::new(),
+    };
     lay(inlines, theme, base, &mut laid);
     laid.runs.sort_by_key(|(r, _)| r.start);
     let styled = StyledText::new(SharedString::from(laid.text)).with_highlights(laid.runs);
@@ -250,7 +286,10 @@ fn prose(id: usize, inlines: &[Inline], theme: &Theme, base: HighlightStyle) -> 
     InteractiveText::new(("md-text", id), styled)
         .on_click(ranges, move |ix, _, cx| {
             let url = &urls[ix];
-            if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:") {
+            if url.starts_with("http://")
+                || url.starts_with("https://")
+                || url.starts_with("mailto:")
+            {
                 cx.open_url(url);
             }
         })
@@ -259,7 +298,8 @@ fn prose(id: usize, inlines: &[Inline], theme: &Theme, base: HighlightStyle) -> 
 
 fn ext_for(lang: &str, fallback: &str) -> String {
     match lang.to_ascii_lowercase().as_str() {
-        "" | "no_run" | "ignore" | "should_panic" | "edition2021" | "edition2018" | "edition2024" => fallback.to_string(),
+        "" | "no_run" | "ignore" | "should_panic" | "edition2021" | "edition2018"
+        | "edition2024" => fallback.to_string(),
         "rust" | "rs" => "rs".into(),
         "python" | "py" => "py".into(),
         "typescript" | "ts" | "tsx" => "ts".into(),
@@ -280,12 +320,22 @@ pub(crate) fn render(
     code_font: SharedString,
     default_ext: &str,
 ) -> AnyElement {
-    let mut col = div().flex().flex_col().gap(px(6.)).text_size(px(13.)).font_family(".SystemUIFont");
+    let mut col = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .text_size(px(13.))
+        .font_family(".SystemUIFont");
     for (ix, block) in blocks.iter().enumerate() {
         let el = match block {
-            Block::Para(inlines) => div().child(prose(ix, inlines, theme, HighlightStyle::default())).into_any_element(),
+            Block::Para(inlines) => div()
+                .child(prose(ix, inlines, theme, HighlightStyle::default()))
+                .into_any_element(),
             Block::Heading(level, inlines) => {
-                let style = HighlightStyle { font_weight: Some(FontWeight::BOLD), ..Default::default() };
+                let style = HighlightStyle {
+                    font_weight: Some(FontWeight::BOLD),
+                    ..Default::default()
+                };
                 div()
                     .text_size(px(if *level <= 2 { 15. } else { 13.5 }))
                     .child(prose(ix, inlines, theme, style))
@@ -294,10 +344,24 @@ pub(crate) fn render(
             Block::Item(inlines) => div()
                 .flex()
                 .gap(px(6.))
-                .child(div().flex_none().text_color(theme.muted_fg).child("\u{2022}"))
-                .child(div().flex_1().min_w_0().child(prose(ix, inlines, theme, HighlightStyle::default())))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(theme.muted_fg)
+                        .child("\u{2022}"),
+                )
+                .child(div().flex_1().min_w_0().child(prose(
+                    ix,
+                    inlines,
+                    theme,
+                    HighlightStyle::default(),
+                )))
                 .into_any_element(),
-            Block::Rule => div().h(px(1.)).w_full().bg(theme.popover_border).into_any_element(),
+            Block::Rule => div()
+                .h(px(1.))
+                .w_full()
+                .bg(theme.popover_border)
+                .into_any_element(),
             Block::Code { lang, text } => {
                 let ext = ext_for(lang, default_ext);
                 let path = PathBuf::from(format!("snippet.{ext}"));
@@ -318,16 +382,28 @@ pub(crate) fn render(
                             let mut v: Vec<_> = c
                                 .iter()
                                 .map(|(r, color)| {
-                                    (r.clone(), HighlightStyle { color: Some(*color), ..Default::default() })
+                                    (
+                                        r.clone(),
+                                        HighlightStyle {
+                                            color: Some(*color),
+                                            ..Default::default()
+                                        },
+                                    )
                                 })
                                 .collect();
                             v.sort_by_key(|(r, _)| r.start);
                             v
                         })
                         .unwrap_or_default();
-                    let shown: String = if line.is_empty() { " ".into() } else { line.to_string() };
+                    let shown: String = if line.is_empty() {
+                        " ".into()
+                    } else {
+                        line.to_string()
+                    };
                     lines = lines.child(
-                        div().whitespace_nowrap().child(StyledText::new(shown).with_highlights(runs)),
+                        div()
+                            .whitespace_nowrap()
+                            .child(StyledText::new(shown).with_highlights(runs)),
                     );
                 }
                 lines.into_any_element()
@@ -357,7 +433,13 @@ mod tests {
         );
         assert!(matches!(&blocks[2], Block::Item(_)));
         assert!(matches!(&blocks[3], Block::Item(_)));
-        assert_eq!(blocks[4], Block::Code { lang: "rust".into(), text: "fn x() {}".into() });
+        assert_eq!(
+            blocks[4],
+            Block::Code {
+                lang: "rust".into(),
+                text: "fn x() {}".into()
+            }
+        );
         assert_eq!(blocks[5], Block::Rule);
     }
 
@@ -366,7 +448,13 @@ mod tests {
         let parts = inline("use `Vec<T>` and **bold** [docs](https://x.y/z) end");
         assert_eq!(parts[1], Inline::Code("Vec<T>".into()));
         assert_eq!(parts[3], Inline::Bold(vec![Inline::Text("bold".into())]));
-        assert_eq!(parts[5], Inline::Link { text: "docs".into(), url: "https://x.y/z".into() });
+        assert_eq!(
+            parts[5],
+            Inline::Link {
+                text: "docs".into(),
+                url: "https://x.y/z".into()
+            }
+        );
         assert_eq!(parts[6], Inline::Text(" end".into()));
     }
 
@@ -380,6 +468,12 @@ mod tests {
     #[test]
     fn unterminated_fence_takes_the_rest() {
         let blocks = parse("```\nline1\nline2");
-        assert_eq!(blocks, vec![Block::Code { lang: String::new(), text: "line1\nline2".into() }]);
+        assert_eq!(
+            blocks,
+            vec![Block::Code {
+                lang: String::new(),
+                text: "line1\nline2".into()
+            }]
+        );
     }
 }

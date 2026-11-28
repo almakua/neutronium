@@ -126,7 +126,9 @@ impl Editor {
     // hunk covering a 0 based line, with its position in the list
     pub(crate) fn hunk_at_line(&self, line: usize) -> Option<usize> {
         let marks = self.marks.as_ref()?;
-        let ix = marks.hunks.partition_point(|h| h.new_pos() + h.added().max(1) <= line);
+        let ix = marks
+            .hunks
+            .partition_point(|h| h.new_pos() + h.added().max(1) <= line);
         let hunk = marks.hunks.get(ix)?;
         let covers = if hunk.added() > 0 {
             hunk.new_pos() <= line
@@ -315,13 +317,25 @@ impl Editor {
                 .into_any_element()
         } else {
             marker
-                .child(div().absolute().top_0().left(px(2.)).w(px(3.)).h(lh).bg(color))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(2.))
+                        .w(px(3.))
+                        .h(lh)
+                        .bg(color),
+                )
                 .into_any_element()
         })
     }
 
     // the popover with the change and its revert and stage buttons
-    pub(crate) fn render_popover(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_popover(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let marks = self.marks.as_ref()?;
         let ix = marks.popover?;
         let hunk = marks.hunks.get(ix)?;
@@ -377,12 +391,16 @@ impl Editor {
                         .p_1()
                         .border_b_1()
                         .border_color(theme.border)
-                        .child(button("hunk-revert", "Revert").on_click(cx.listener(
-                            move |this, _, _, cx| this.revert_hunk(ix, cx),
-                        )))
-                        .child(button("hunk-stage", "Stage").on_click(cx.listener(
-                            move |this, _, _, cx| this.stage_hunk(ix, cx),
-                        ))),
+                        .child(
+                            button("hunk-revert", "Revert").on_click(
+                                cx.listener(move |this, _, _, cx| this.revert_hunk(ix, cx)),
+                            ),
+                        )
+                        .child(
+                            button("hunk-stage", "Stage").on_click(
+                                cx.listener(move |this, _, _, cx| this.stage_hunk(ix, cx)),
+                            ),
+                        ),
                 )
                 .child(div().max_h(px(240.)).overflow_hidden().children(lines))
                 .into_any_element(),
@@ -399,23 +417,24 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         use crate::conflicts::Accept;
-        let button = |id: &'static str, label: &'static str, accept: Accept, cx: &mut Context<Self>| {
-            div()
-                .id((id, start))
-                .px_1()
-                .rounded(px(3.))
-                .cursor_pointer()
-                .text_color(theme.accent)
-                .hover(|s| s.bg(theme.hover))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.accept_conflict(start, accept, cx);
-                    }),
-                )
-                .child(label)
-        };
+        let button =
+            |id: &'static str, label: &'static str, accept: Accept, cx: &mut Context<Self>| {
+                div()
+                    .id((id, start))
+                    .px_1()
+                    .rounded(px(3.))
+                    .cursor_pointer()
+                    .text_color(theme.accent)
+                    .hover(|s| s.bg(theme.hover))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.accept_conflict(start, accept, cx);
+                        }),
+                    )
+                    .child(label)
+            };
         div()
             .absolute()
             .top_0()
@@ -475,7 +494,9 @@ mod tests {
         let path = dir.join("a.txt");
         let editor = cx.update(|cx| Editor::open(&path, cx).unwrap());
         settle(cx);
-        assert!(editor.read_with(cx, |e, _| e.marks.as_ref().is_some_and(|m| m.hunks.is_empty())));
+        assert!(editor.read_with(cx, |e, _| {
+            e.marks.as_ref().is_some_and(|m| m.hunks.is_empty())
+        }));
 
         // typing at the top changes the first line, a deletion sits between lines
         editor.update(cx, |e, cx| e.set_content("ONE\ntwo\nfour\n", cx));
@@ -489,14 +510,20 @@ mod tests {
         // revert the deletion: "three" comes back
         editor.update(cx, |e, cx| e.revert_hunk(1, cx));
         settle(cx);
-        assert_eq!(editor.read_with(cx, |e, cx| e.content(cx)), "ONE\ntwo\nthree\nfour\n");
+        assert_eq!(
+            editor.read_with(cx, |e, cx| e.content(cx)),
+            "ONE\ntwo\nthree\nfour\n"
+        );
 
         // stage the first hunk without saving the file
         editor.update(cx, |e, cx| e.stage_hunk(0, cx));
         settle(cx);
         let staged = git::run(&dir, &["diff", "--cached"], None).unwrap();
         assert!(staged.contains("+ONE"), "{staged}");
-        assert_eq!(fs::read_to_string(&path).unwrap(), "one\ntwo\nthree\nfour\n");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "one\ntwo\nthree\nfour\n"
+        );
         // the index now matches the buffer, so no markers are left
         assert!(editor.read_with(cx, |e, _| e.marks.as_ref().unwrap().hunks.is_empty()));
         let _ = fs::remove_dir_all(&dir);

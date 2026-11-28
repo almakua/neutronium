@@ -163,8 +163,8 @@ impl Theme {
         let path = Config::themes_dir()
             .map(|dir| dir.join(format!("{name}.toml")))
             .ok_or_else(|| "no home directory".to_string())?;
-        let text = std::fs::read_to_string(&path)
-            .map_err(|_| format!("theme \"{name}\" not found"))?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|_| format!("theme \"{name}\" not found"))?;
         Self::parse(&text).map_err(|err| format!("theme {name}.toml {err}"))
     }
 
@@ -223,7 +223,11 @@ impl Theme {
 
     fn set_color(&mut self, key: &str, color: Hsla) {
         if let Some(n) = key.strip_prefix("graph_lane_") {
-            if let Some(slot) = n.parse::<usize>().ok().and_then(|n| self.graph_lanes.get_mut(n)) {
+            if let Some(slot) = n
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| self.graph_lanes.get_mut(n))
+            {
                 *slot = color;
             }
             return;
@@ -689,8 +693,9 @@ mod tests {
 
     #[test]
     fn git_view_slots_can_be_overridden() {
-        let theme =
-            Theme::from_toml("diff_added_bg = \"#010203\"\ngraph_lane_2 = \"#ffffff\"\ngraph_lane_9 = \"#ffffff\"");
+        let theme = Theme::from_toml(
+            "diff_added_bg = \"#010203\"\ngraph_lane_2 = \"#ffffff\"\ngraph_lane_9 = \"#ffffff\"",
+        );
         assert_eq!(theme.diff_added_bg, rgb(0x010203).into());
         assert_eq!(theme.graph_lanes[2], rgb(0xffffff).into());
         assert_eq!(theme.graph_lanes[1], Theme::dark().graph_lanes[1]);
@@ -712,7 +717,10 @@ mod tests {
         // light flavors swap the terminal grays
         assert_eq!(latte.ansi[0], rgb(0x5c5f77).into());
         assert_eq!(Theme::by_name("catppuccin-frappe").bg, rgb(0x303446).into());
-        assert_eq!(Theme::by_name("catppuccin-macchiato").tab_inactive, rgb(0x181926).into());
+        assert_eq!(
+            Theme::by_name("catppuccin-macchiato").tab_inactive,
+            rgb(0x181926).into()
+        );
         let mocha = Theme::by_name("catppuccin-mocha");
         assert_eq!(mocha.syntax.parameter, rgb(0xeba0ac).into());
         assert!(mocha.syntax.italic_comments && !Theme::dark().syntax.italic_comments);

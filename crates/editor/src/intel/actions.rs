@@ -148,7 +148,10 @@ impl Editor {
         let (row, cols) = self.wrap.offset_to_row(text, offset);
         let (line, col) = text.point(offset);
         let shift = if self.lsp.inlay_on && self.wrap.cols().is_none() {
-            let hints = self.lsp.inlay.line_hints(text.line_start(line), text.line_end(line));
+            let hints = self
+                .lsp
+                .inlay
+                .line_hints(text.line_start(line), text.line_end(line));
             hint_cols_before(&hints, col)
         } else {
             0
@@ -247,33 +250,49 @@ impl Editor {
     }
 
     pub(crate) fn register_lsp_actions<E: InteractiveElement>(el: E, cx: &mut Context<Self>) -> E {
-        el.on_action(cx.listener(|this, _: &GoToDefinition, _, cx| this.goto(NavKind::Definition, cx)))
-            .on_action(cx.listener(|this, _: &GoToImplementation, _, cx| this.goto(NavKind::Implementation, cx)))
-            .on_action(cx.listener(|this, _: &GoToTypeDefinition, _, cx| this.goto(NavKind::TypeDefinition, cx)))
-            .on_action(cx.listener(|this, _: &FindReferences, _, cx| this.goto(NavKind::References, cx)))
-            .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| this.start_rename(window, cx)))
-            .on_action(cx.listener(|this, _: &CodeActions, _, cx| this.show_code_actions(cx)))
-            .on_action(cx.listener(|this, _: &FormatDocument, _, cx| this.format_document(cx)))
-            .on_action(cx.listener(|this, _: &ToggleInlayHints, _, cx| this.toggle_inlay_hints(cx)))
-            .on_action(cx.listener(|this, _: &NextDiagnostic, _, cx| this.goto_diagnostic(true, cx)))
-            .on_action(cx.listener(|this, _: &PrevDiagnostic, _, cx| this.goto_diagnostic(false, cx)))
-            .on_action(cx.listener(|this, _: &ShowHover, _, cx| {
-                let head = this.selections.primary().head;
-                this.show_hover_at(head, cx)
-            }))
-            .on_action(cx.listener(|this, _: &TriggerCompletion, _, cx| {
-                this.request_completion(lsp::types::CompletionTriggerKind::INVOKED, None, cx)
-            }))
-            .on_action(cx.listener(|this, _: &DocumentSymbols, _, cx| this.document_symbols(cx)))
-            .on_action(cx.listener(|this, _: &AcceptCompletion, _, cx| this.accept_completion(None, cx)))
-            .on_action(cx.listener(|this, _: &CloseCompletion, _, cx| this.close_completion(cx)))
-            .on_action(cx.listener(|this, _: &CompletionNext, _, cx| this.completion_step(1, cx)))
-            .on_action(cx.listener(|this, _: &CompletionPrev, _, cx| this.completion_step(-1, cx)))
-            .on_action(cx.listener(|this, _: &CloseSignature, _, cx| this.close_signature(cx)))
-            .on_action(cx.listener(|this, _: &SignatureNext, _, cx| this.signature_step(1, cx)))
-            .on_action(cx.listener(|this, _: &SignaturePrev, _, cx| this.signature_step(-1, cx)))
-            .on_action(cx.listener(|this, _: &ConfirmRename, window, cx| this.confirm_rename(window, cx)))
-            .on_action(cx.listener(|this, _: &CancelRename, window, cx| this.cancel_rename(window, cx)))
+        el.on_action(
+            cx.listener(|this, _: &GoToDefinition, _, cx| this.goto(NavKind::Definition, cx)),
+        )
+        .on_action(
+            cx.listener(|this, _: &GoToImplementation, _, cx| {
+                this.goto(NavKind::Implementation, cx)
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &GoToTypeDefinition, _, cx| {
+                this.goto(NavKind::TypeDefinition, cx)
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &FindReferences, _, cx| this.goto(NavKind::References, cx)),
+        )
+        .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| this.start_rename(window, cx)))
+        .on_action(cx.listener(|this, _: &CodeActions, _, cx| this.show_code_actions(cx)))
+        .on_action(cx.listener(|this, _: &FormatDocument, _, cx| this.format_document(cx)))
+        .on_action(cx.listener(|this, _: &ToggleInlayHints, _, cx| this.toggle_inlay_hints(cx)))
+        .on_action(cx.listener(|this, _: &NextDiagnostic, _, cx| this.goto_diagnostic(true, cx)))
+        .on_action(cx.listener(|this, _: &PrevDiagnostic, _, cx| this.goto_diagnostic(false, cx)))
+        .on_action(cx.listener(|this, _: &ShowHover, _, cx| {
+            let head = this.selections.primary().head;
+            this.show_hover_at(head, cx)
+        }))
+        .on_action(cx.listener(|this, _: &TriggerCompletion, _, cx| {
+            this.request_completion(lsp::types::CompletionTriggerKind::INVOKED, None, cx)
+        }))
+        .on_action(cx.listener(|this, _: &DocumentSymbols, _, cx| this.document_symbols(cx)))
+        .on_action(
+            cx.listener(|this, _: &AcceptCompletion, _, cx| this.accept_completion(None, cx)),
+        )
+        .on_action(cx.listener(|this, _: &CloseCompletion, _, cx| this.close_completion(cx)))
+        .on_action(cx.listener(|this, _: &CompletionNext, _, cx| this.completion_step(1, cx)))
+        .on_action(cx.listener(|this, _: &CompletionPrev, _, cx| this.completion_step(-1, cx)))
+        .on_action(cx.listener(|this, _: &CloseSignature, _, cx| this.close_signature(cx)))
+        .on_action(cx.listener(|this, _: &SignatureNext, _, cx| this.signature_step(1, cx)))
+        .on_action(cx.listener(|this, _: &SignaturePrev, _, cx| this.signature_step(-1, cx)))
+        .on_action(
+            cx.listener(|this, _: &ConfirmRename, window, cx| this.confirm_rename(window, cx)),
+        )
+        .on_action(cx.listener(|this, _: &CancelRename, window, cx| this.cancel_rename(window, cx)))
     }
 }
 

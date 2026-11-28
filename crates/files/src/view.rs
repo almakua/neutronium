@@ -317,7 +317,10 @@ impl FilesPanel {
             MenuAction::CopyRelativePath => self.copy_path(&path, true, cx),
             MenuAction::Reveal => cx.reveal_path(&path),
             MenuAction::OpenTerminal => cx.emit(FilesEvent::OpenTerminal(dir)),
-            MenuAction::OpenSplit => cx.emit(FilesEvent::Open { path, how: Open::Split }),
+            MenuAction::OpenSplit => cx.emit(FilesEvent::Open {
+                path,
+                how: Open::Split,
+            }),
             MenuAction::History => cx.emit(FilesEvent::History(path)),
         }
         cx.notify();

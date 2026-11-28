@@ -88,10 +88,7 @@ mod tests {
     #[test]
     fn replacing_a_value_keeps_comments_and_layout() {
         let out = edit_config_text(SAMPLE, &["theme"], &Setting::Str("light".into())).unwrap();
-        assert_eq!(
-            out,
-            SAMPLE.replace("theme = \"dark\"", "theme = \"light\"")
-        );
+        assert_eq!(out, SAMPLE.replace("theme = \"dark\"", "theme = \"light\""));
     }
 
     #[test]
@@ -100,14 +97,20 @@ mod tests {
         assert!(out.contains("soft_wrap = true"));
         assert!(out.starts_with("# my config\n"));
         assert!(out.contains("# keep this"));
-        let out = edit_config_text("", &["lsp", "go", "format_on_save"], &Setting::Bool(false)).unwrap();
+        let out =
+            edit_config_text("", &["lsp", "go", "format_on_save"], &Setting::Bool(false)).unwrap();
         let config = crate::Config::parse_strict(&out).unwrap();
         assert_eq!(config.lsp["go"].format_on_save, Some(false));
     }
 
     #[test]
     fn existing_tables_are_edited_in_place() {
-        let out = edit_config_text(SAMPLE, &["lsp", "rust", "format_on_save"], &Setting::Bool(true)).unwrap();
+        let out = edit_config_text(
+            SAMPLE,
+            &["lsp", "rust", "format_on_save"],
+            &Setting::Bool(true),
+        )
+        .unwrap();
         assert!(out.contains("# keep this\ncommand = [\"ra\"]"));
         let config = crate::Config::parse_strict(&out).unwrap();
         assert_eq!(config.lsp["rust"].format_on_save, Some(true));
@@ -118,7 +121,8 @@ mod tests {
         let out = edit_config_text(SAMPLE, &["font_size"], &Setting::Unset).unwrap();
         assert!(!out.contains("font_size"));
         assert!(out.contains("# the look"));
-        let same = edit_config_text(SAMPLE, &["lsp", "python", "enabled"], &Setting::Unset).unwrap();
+        let same =
+            edit_config_text(SAMPLE, &["lsp", "python", "enabled"], &Setting::Unset).unwrap();
         assert_eq!(same, SAMPLE);
     }
 

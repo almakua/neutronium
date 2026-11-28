@@ -101,12 +101,16 @@ impl Editor {
             return;
         }
         self.close_hover(cx);
-        if motion::word_at(&text, at).is_none() && self.lsp_diags(cx).iter().all(|d| !d.range.contains(&at)) {
+        if motion::word_at(&text, at).is_none()
+            && self.lsp_diags(cx).iter().all(|d| !d.range.contains(&at))
+        {
             return;
         }
         self.lsp.hover_target = Some(at);
         self.lsp.hover_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(600)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(600))
+                .await;
             this.update(cx, |this, cx| this.show_hover_at(at, cx)).ok();
         }));
     }
@@ -121,7 +125,10 @@ impl Editor {
             .map(|d| (d.severity, d.text()))
             .collect();
         let word = motion::word_range_at(&text, offset);
-        let Some(handle) = self.lsp_handle(cx).filter(|h| h.caps.hover_provider.is_some()) else {
+        let Some(handle) = self
+            .lsp_handle(cx)
+            .filter(|h| h.caps.hover_provider.is_some())
+        else {
             self.set_hover(offset, word, diags, String::new(), cx);
             return;
         };
@@ -160,11 +167,20 @@ impl Editor {
             self.close_hover(cx);
             return;
         }
-        self.lsp.hover = Some(HoverState { offset, range, diags, blocks });
+        self.lsp.hover = Some(HoverState {
+            offset,
+            range,
+            diags,
+            blocks,
+        });
         cx.notify();
     }
 
-    pub(crate) fn render_hover(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_hover(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let hover = self.lsp.hover.as_ref()?;
         let text = self.text(cx);
         let origin = self.offset_point(hover.range.start.min(text.len()), &text);
@@ -187,7 +203,12 @@ impl Editor {
                     .gap(px(6.))
                     .text_size(px(13.))
                     .font_family(".SystemUIFont")
-                    .child(div().flex_none().text_color(severity.color(theme)).child(severity.glyph()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(severity.color(theme))
+                            .child(severity.glyph()),
+                    )
                     .child(div().flex_1().min_w_0().child(message.clone())),
             );
         }
@@ -195,11 +216,18 @@ impl Editor {
             body = body.child(div().h(px(1.)).w_full().bg(theme.popover_border));
         }
         if !hover.blocks.is_empty() {
-            body = body.child(markdown::render(&hover.blocks, theme, self.font_family.clone(), ext));
+            body = body.child(markdown::render(
+                &hover.blocks,
+                theme,
+                self.font_family.clone(),
+                ext,
+            ));
         }
         let max_h = px(300.);
         let above = origin.y > max_h + px(20.) || origin.y > self.bounds.get().size.height / 2.;
-        let left = origin.x.min((self.bounds.get().size.width - px(580.)).max(px(0.)));
+        let left = origin
+            .x
+            .min((self.bounds.get().size.width - px(580.)).max(px(0.)));
         let popup = div()
             .id("lsp-hover")
             .occlude()
@@ -218,9 +246,13 @@ impl Editor {
             .child(body);
         // above: anchor the bottom edge to the line, below: its top edge under the line
         Some(if above {
-            popup.bottom(self.bounds.get().size.height - origin.y + px(2.)).into_any_element()
+            popup
+                .bottom(self.bounds.get().size.height - origin.y + px(2.))
+                .into_any_element()
         } else {
-            popup.top(origin.y + self.line_height + px(2.)).into_any_element()
+            popup
+                .top(origin.y + self.line_height + px(2.))
+                .into_any_element()
         })
     }
 }
@@ -232,14 +264,23 @@ mod tests {
 
     #[test]
     fn contents_become_markdown() {
-        let m = HoverContents::Markup(MarkupContent { kind: MarkupKind::Markdown, value: "# x".into() });
+        let m = HoverContents::Markup(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: "# x".into(),
+        });
         assert_eq!(hover_markdown(&m), "# x");
         let arr = HoverContents::Array(vec![
-            MarkedString::LanguageString(LanguageString { language: "rust".into(), value: "fn a()".into() }),
+            MarkedString::LanguageString(LanguageString {
+                language: "rust".into(),
+                value: "fn a()".into(),
+            }),
             MarkedString::String("doc".into()),
         ]);
         assert_eq!(hover_markdown(&arr), "```rust\nfn a()\n```\n\ndoc");
-        let plain = HoverContents::Markup(MarkupContent { kind: MarkupKind::PlainText, value: "a\nb".into() });
+        let plain = HoverContents::Markup(MarkupContent {
+            kind: MarkupKind::PlainText,
+            value: "a\nb".into(),
+        });
         assert_eq!(hover_markdown(&plain), "a\n\nb");
     }
 }

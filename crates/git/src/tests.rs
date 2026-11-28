@@ -52,7 +52,11 @@ fn stage_unstage_and_commit() {
     assert!(status.entries.iter().all(|e| e.staged.is_some()));
     unstage(&dir, &["a.txt".into()]).unwrap();
     let status = repo.status().unwrap();
-    let a = status.entries.iter().find(|e| e.path == Path::new("a.txt")).unwrap();
+    let a = status
+        .entries
+        .iter()
+        .find(|e| e.path == Path::new("a.txt"))
+        .unwrap();
     assert!(a.staged.is_none() && a.unstaged.is_some());
 
     stage_all(&dir).unwrap();
@@ -86,29 +90,38 @@ fn hunks_stage_unstage_and_discard() {
     fs::write(dir.join("f.txt"), edited).unwrap();
     let repo = Repo::discover(&dir).unwrap();
 
-    let diff = repo.diff_file(Path::new("f.txt"), DiffMode::Unstaged).unwrap();
+    let diff = repo
+        .diff_file(Path::new("f.txt"), DiffMode::Unstaged)
+        .unwrap();
     assert_eq!(diff.hunks.len(), 2);
     // stage only the first hunk
     let patch = hunk_patch("f.txt", &diff.hunks[0]);
     apply_patch(&dir, &patch, true, false).unwrap();
-    let staged = repo.diff_file(Path::new("f.txt"), DiffMode::Staged).unwrap();
+    let staged = repo
+        .diff_file(Path::new("f.txt"), DiffMode::Staged)
+        .unwrap();
     assert_eq!(staged.hunks.len(), 1);
     assert_eq!(staged.hunks[0].lines[1].text, "two");
-    let unstaged = repo.diff_file(Path::new("f.txt"), DiffMode::Unstaged).unwrap();
+    let unstaged = repo
+        .diff_file(Path::new("f.txt"), DiffMode::Unstaged)
+        .unwrap();
     assert_eq!(unstaged.hunks.len(), 1);
     assert_eq!(unstaged.hunks[0].lines[1].text, "nine");
 
     // unstage it again
     let patch = hunk_patch("f.txt", &staged.hunks[0]);
     apply_patch(&dir, &patch, true, true).unwrap();
-    assert!(repo
-        .diff_file(Path::new("f.txt"), DiffMode::Staged)
-        .unwrap()
-        .hunks
-        .is_empty());
+    assert!(
+        repo.diff_file(Path::new("f.txt"), DiffMode::Staged)
+            .unwrap()
+            .hunks
+            .is_empty()
+    );
 
     // discard the second hunk from the working tree
-    let diff = repo.diff_file(Path::new("f.txt"), DiffMode::Unstaged).unwrap();
+    let diff = repo
+        .diff_file(Path::new("f.txt"), DiffMode::Unstaged)
+        .unwrap();
     let patch = hunk_patch("f.txt", &diff.hunks[1]);
     apply_patch(&dir, &patch, false, true).unwrap();
     assert_eq!(
@@ -123,16 +136,19 @@ fn hunks_at_the_end_without_newline() {
     commit_file(&dir, "f.txt", "a\nb", "first");
     fs::write(dir.join("f.txt"), "a\nb\nc").unwrap();
     let repo = Repo::discover(&dir).unwrap();
-    let diff = repo.diff_file(Path::new("f.txt"), DiffMode::Unstaged).unwrap();
+    let diff = repo
+        .diff_file(Path::new("f.txt"), DiffMode::Unstaged)
+        .unwrap();
     for hunk in &diff.hunks {
         let patch = hunk_patch("f.txt", hunk);
         apply_patch(&dir, &patch, true, false).unwrap();
     }
-    assert!(repo
-        .diff_file(Path::new("f.txt"), DiffMode::Unstaged)
-        .unwrap()
-        .hunks
-        .is_empty());
+    assert!(
+        repo.diff_file(Path::new("f.txt"), DiffMode::Unstaged)
+            .unwrap()
+            .hunks
+            .is_empty()
+    );
 }
 
 #[test]
@@ -142,11 +158,17 @@ fn diff_modes_and_untracked_files() {
     fs::write(dir.join("new.txt"), "n1\nn2\n").unwrap();
     fs::write(dir.join("bin.dat"), [0u8, 1, 2]).unwrap();
     let repo = Repo::discover(&dir).unwrap();
-    let diff = repo.diff_file(Path::new("new.txt"), DiffMode::Unstaged).unwrap();
+    let diff = repo
+        .diff_file(Path::new("new.txt"), DiffMode::Unstaged)
+        .unwrap();
     assert!(diff.old_missing && !diff.new_missing);
     assert_eq!(diff.hunks.len(), 1);
     assert_eq!(diff.hunks[0].new_lines, 2);
-    assert!(repo.diff_file(Path::new("bin.dat"), DiffMode::Unstaged).unwrap().binary);
+    assert!(
+        repo.diff_file(Path::new("bin.dat"), DiffMode::Unstaged)
+            .unwrap()
+            .binary
+    );
     assert_eq!(repo.index_text(Path::new("a.txt")).as_deref(), Some("x\n"));
     assert_eq!(repo.index_text(Path::new("new.txt")), None);
 }
@@ -170,12 +192,16 @@ fn commit_detail_and_commit_diff() {
     assert_eq!((a.status, a.additions, a.deletions), ('M', 1, 0));
     let b = detail.files.iter().find(|f| f.path == "b.txt").unwrap();
     assert_eq!(b.status, 'A');
-    let diff = repo.diff_file(Path::new("a.txt"), DiffMode::Commit(head)).unwrap();
+    let diff = repo
+        .diff_file(Path::new("a.txt"), DiffMode::Commit(head))
+        .unwrap();
     assert_eq!(diff.old, "1\n2\n");
     assert_eq!(diff.new, "1\n2\n3\n");
     // the root commit diffs against nothing
     let root = detail.parents[0];
-    let diff = repo.diff_file(Path::new("a.txt"), DiffMode::Commit(root)).unwrap();
+    let diff = repo
+        .diff_file(Path::new("a.txt"), DiffMode::Commit(root))
+        .unwrap();
     assert!(diff.old_missing);
 }
 
@@ -198,7 +224,10 @@ fn log_pages_branches_and_filters() {
     commit_file(&dir, "b.txt", "b\n", "topic work");
     git(&dir, &["checkout", "-q", "main"]);
     commit_file(&dir, "a.txt", "2\n", "main work");
-    git(&dir, &["merge", "-q", "--no-ff", "-m", "merge topic", "topic"]);
+    git(
+        &dir,
+        &["merge", "-q", "--no-ff", "-m", "merge topic", "topic"],
+    );
     git(&dir, &["checkout", "-q", "-b", "other", "HEAD~2"]);
     commit_file(&dir, "c.txt", "c\n", "other work");
     git(&dir, &["checkout", "-q", "main"]);
@@ -213,25 +242,43 @@ fn log_pages_branches_and_filters() {
     let all = read_all(&reader, 2);
     assert_eq!(all.len(), 2);
 
-    let reader = LogReader::spawn(dir.clone(), LogOptions { all: true, ..Default::default() });
+    let reader = LogReader::spawn(
+        dir.clone(),
+        LogOptions {
+            all: true,
+            ..Default::default()
+        },
+    );
     assert_eq!(read_all(&reader, 100).len(), 5);
 
     let reader = LogReader::spawn(
         dir.clone(),
-        LogOptions { query: "TOPIC".into(), ..Default::default() },
+        LogOptions {
+            query: "TOPIC".into(),
+            ..Default::default()
+        },
     );
     assert_eq!(read_all(&reader, 100).len(), 2);
 
     let reader = LogReader::spawn(
         dir.clone(),
-        LogOptions { path: Some("b.txt".into()), ..Default::default() },
+        LogOptions {
+            path: Some("b.txt".into()),
+            ..Default::default()
+        },
     );
     let commits = read_all(&reader, 100);
     assert_eq!(commits.len(), 1);
     assert_eq!(commits[0].summary, "topic work");
 
     // the graph of the whole history closes all its lanes
-    let reader = LogReader::spawn(dir.clone(), LogOptions { all: true, ..Default::default() });
+    let reader = LogReader::spawn(
+        dir.clone(),
+        LogOptions {
+            all: true,
+            ..Default::default()
+        },
+    );
     let mut graph = GraphBuilder::default();
     let rows: Vec<GraphRow> = read_all(&reader, 100)
         .iter()
@@ -244,7 +291,11 @@ fn log_pages_branches_and_filters() {
     let repo = Repo::discover(&dir).unwrap();
     let refs = repo.refs();
     let head = repo.head().oid.unwrap();
-    assert!(refs[&head].iter().any(|r| r.kind == RefKind::Head && r.name == "HEAD"));
+    assert!(
+        refs[&head]
+            .iter()
+            .any(|r| r.kind == RefKind::Head && r.name == "HEAD")
+    );
     assert!(refs[&head].iter().any(|r| r.name == "main"));
 }
 
@@ -275,7 +326,10 @@ fn branches_checkout_rename_delete() {
     checkout(&dir, "main", false).unwrap();
     fs::write(dir.join("a.txt"), "dirty\n").unwrap();
     let err = checkout(&dir, "side", false).unwrap_err();
-    assert!(err.contains("overwritten") || err.contains("local changes"), "{err}");
+    assert!(
+        err.contains("overwritten") || err.contains("local changes"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -328,7 +382,11 @@ fn big_repo_log_is_fast() {
     let started = std::time::Instant::now();
     let reader = LogReader::spawn(dir.clone(), LogOptions::default());
     let page = reader.request(400).recv().unwrap();
-    println!("first page of {} in {:?}", page.commits.len(), started.elapsed());
+    println!(
+        "first page of {} in {:?}",
+        page.commits.len(),
+        started.elapsed()
+    );
     let mut graph = GraphBuilder::default();
     let mut total = 0;
     let mut width = 0;
@@ -343,9 +401,22 @@ fn big_repo_log_is_fast() {
             break;
         }
     }
-    println!("rest ({total} commits, max {width} lanes) in {:?}", walk.elapsed());
-    let all = LogReader::spawn(dir, LogOptions { all: true, ..Default::default() });
+    println!(
+        "rest ({total} commits, max {width} lanes) in {:?}",
+        walk.elapsed()
+    );
+    let all = LogReader::spawn(
+        dir,
+        LogOptions {
+            all: true,
+            ..Default::default()
+        },
+    );
     let started = std::time::Instant::now();
     let page = all.request(400).recv().unwrap();
-    println!("all branches first page of {} in {:?}", page.commits.len(), started.elapsed());
+    println!(
+        "all branches first page of {} in {:?}",
+        page.commits.len(),
+        started.elapsed()
+    );
 }

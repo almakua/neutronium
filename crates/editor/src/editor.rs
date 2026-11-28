@@ -861,7 +861,12 @@ impl Item for Editor {
     fn saved(&self, cx: &App) -> Option<workspace::SavedItem> {
         let path = self.buffer.read(cx).path()?.to_path_buf();
         let (line, col, top) = self.view_state(cx);
-        Some(workspace::SavedItem::Editor { path, line, col, top })
+        Some(workspace::SavedItem::Editor {
+            path,
+            line,
+            col,
+            top,
+        })
     }
 
     // a file backed editor can be viewed twice, an untitled one stays alone

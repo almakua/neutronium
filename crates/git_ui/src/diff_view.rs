@@ -1,7 +1,7 @@
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     ops::Range,
-    cell::Cell,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -269,7 +269,8 @@ impl DiffView {
                     let new_lines = line_ranges(&diff.new);
                     let old_cols = line_cols(&diff.old, &old_lines);
                     let new_cols = line_cols(&diff.new, &new_lines);
-                    let side_rows = git::side_by_side(old_lines.len(), new_lines.len(), &diff.hunks);
+                    let side_rows =
+                        git::side_by_side(old_lines.len(), new_lines.len(), &diff.hunks);
                     let inline_rows = git::unified(old_lines.len(), new_lines.len(), &diff.hunks);
                     Ok::<_, String>(Loaded {
                         diff,
@@ -413,8 +414,7 @@ impl DiffView {
     }
 
     fn untracked(&self) -> bool {
-        self.mode == DiffMode::Unstaged
-            && self.loaded.as_ref().is_some_and(|l| l.diff.old_missing)
+        self.mode == DiffMode::Unstaged && self.loaded.as_ref().is_some_and(|l| l.diff.old_missing)
     }
 
     fn stage_hunk(&mut self, hunk: usize, cx: &mut Context<Self>) {
@@ -560,8 +560,7 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row = self.rows()[ix];
-        let first_of_hunk = row.hunk.is_some()
-            && (ix == 0 || self.rows()[ix - 1].hunk != row.hunk);
+        let first_of_hunk = row.hunk.is_some() && (ix == 0 || self.rows()[ix - 1].hunk != row.hunk);
         let words = self.partner(&row).map(|pair| self.word_ranges(pair));
         let Some(loaded) = &self.loaded else {
             return div().into_any_element();
@@ -597,19 +596,14 @@ impl DiffView {
         // the text sits in an absolute child so the scroll offset moves it inside the clip
         let scroll_x = self.scroll_x;
         let code = |cell: Option<StyledText>| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .relative()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(-scroll_x)
-                        .whitespace_nowrap()
-                        .children(cell),
-                )
+            div().flex_1().min_w_0().relative().overflow_hidden().child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(-scroll_x)
+                    .whitespace_nowrap()
+                    .children(cell),
+            )
         };
 
         let body = if self.inline {
@@ -624,19 +618,26 @@ impl DiffView {
                 .when_some(bg, |d, bg| d.bg(bg))
                 .child(number(row.left))
                 .child(number(row.right))
-                .child(div().flex_none().w(px(14.)).text_color(theme.muted_fg).child(sign))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(14.))
+                        .text_color(theme.muted_fg)
+                        .child(sign),
+                )
                 .child(code(old_cell.or(new_cell)))
         } else {
-            let half = |bg: Option<Hsla>, missing: bool, n: Option<usize>, cell: Option<StyledText>| {
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .when_some(bg, |d, bg| d.bg(bg))
-                    .when(missing, |d| d.bg(theme.hover))
-                    .child(number(n))
-                    .child(code(cell))
-            };
+            let half =
+                |bg: Option<Hsla>, missing: bool, n: Option<usize>, cell: Option<StyledText>| {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .when_some(bg, |d, bg| d.bg(bg))
+                        .when(missing, |d| d.bg(theme.hover))
+                        .child(number(n))
+                        .child(code(cell))
+                };
             div()
                 .size_full()
                 .flex()
@@ -667,7 +668,12 @@ impl DiffView {
             .into_any_element()
     }
 
-    fn render_hunk_actions(&mut self, hunk: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_hunk_actions(
+        &mut self,
+        hunk: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut bar = div()
             .absolute()
             .top(px(1.))
@@ -681,7 +687,11 @@ impl DiffView {
             .border_color(theme.border);
         match self.mode {
             DiffMode::Unstaged => {
-                let label = if self.untracked() { "Stage file" } else { "Stage hunk" };
+                let label = if self.untracked() {
+                    "Stage file"
+                } else {
+                    "Stage hunk"
+                };
                 bar = bar
                     .child(text_button(
                         ("stage-hunk", hunk),
@@ -753,7 +763,11 @@ impl DiffView {
             )
             .child(div().text_color(theme.muted_fg).child(self.mode_label()))
             .child(div().text_color(theme.git_added).child(format!("+{added}")))
-            .child(div().text_color(theme.git_deleted).child(format!("-{removed}")))
+            .child(
+                div()
+                    .text_color(theme.git_deleted)
+                    .child(format!("-{removed}")),
+            )
             .child(div().text_color(theme.muted_fg).child(counter))
             .child(icon_button(
                 "prev-hunk",
@@ -830,8 +844,14 @@ impl Render for DiffView {
         let font_id = window
             .text_system()
             .resolve_font(&theme::fonts::with_symbols(config.font_family.clone()));
-        let char_w = window.text_system().ch_advance(font_id, size).unwrap_or(px(8.));
-        let max_line = self.loaded.as_ref().map_or(0, |l| l.old_lines.len().max(l.new_lines.len()));
+        let char_w = window
+            .text_system()
+            .ch_advance(font_id, size)
+            .unwrap_or(px(8.));
+        let max_line = self
+            .loaded
+            .as_ref()
+            .map_or(0, |l| l.old_lines.len().max(l.new_lines.len()));
         let number_w = char_w * (max_line.to_string().len().max(3) as f32) + px(14.);
 
         let items = Rc::new(self.items());
@@ -871,7 +891,11 @@ impl Render for DiffView {
             range
                 .map(|pos| {
                     let element = this.render_item(pos, list_items[pos], number_w, &theme, cx);
-                    div().h(line_height).w_full().child(element).into_any_element()
+                    div()
+                        .h(line_height)
+                        .w_full()
+                        .child(element)
+                        .into_any_element()
                 })
                 .collect::<Vec<_>>()
         });
@@ -884,9 +908,17 @@ impl Render for DiffView {
                 .into_any_element()
         } else if let Some(loaded) = &self.loaded {
             if loaded.diff.binary {
-                div().p_4().text_color(theme.muted_fg).child("Binary file").into_any_element()
+                div()
+                    .p_4()
+                    .text_color(theme.muted_fg)
+                    .child("Binary file")
+                    .into_any_element()
             } else if loaded.diff.hunks.is_empty() {
-                div().p_4().text_color(theme.muted_fg).child("No changes").into_any_element()
+                div()
+                    .p_4()
+                    .text_color(theme.muted_fg)
+                    .child("No changes")
+                    .into_any_element()
             } else {
                 uniform_list("diff-rows", items.len(), list)
                     .size_full()
@@ -894,7 +926,11 @@ impl Render for DiffView {
                     .into_any_element()
             }
         } else {
-            div().p_4().text_color(theme.muted_fg).child("Loading...").into_any_element()
+            div()
+                .p_4()
+                .text_color(theme.muted_fg)
+                .child("Loading...")
+                .into_any_element()
         };
 
         let bounds_cell = self.bounds.clone();
@@ -1010,7 +1046,10 @@ mod mode_tests {
     fn modes_survive_a_session() {
         let oid = git::Oid::from_str("0123456789abcdef0123456789abcdef01234567").unwrap();
         for mode in [DiffMode::Unstaged, DiffMode::Staged, DiffMode::Commit(oid)] {
-            assert_eq!(DiffView::mode_from_text(&DiffView::mode_text(mode)), Some(mode));
+            assert_eq!(
+                DiffView::mode_from_text(&DiffView::mode_text(mode)),
+                Some(mode)
+            );
         }
         assert_eq!(DiffView::mode_from_text("commit:nope"), None);
         assert_eq!(DiffView::mode_from_text("other"), None);
@@ -1046,7 +1085,12 @@ mod view_tests {
         let (_, view) = open(&dir, "main.rs", DiffMode::Unstaged, cx);
         let (hunks, side, inline, items) = view.read_with(cx, |v, _| {
             let l = v.loaded.as_ref().unwrap();
-            (l.diff.hunks.len(), l.side_rows.len(), l.inline_rows.len(), v.items().len())
+            (
+                l.diff.hunks.len(),
+                l.side_rows.len(),
+                l.inline_rows.len(),
+                v.items().len(),
+            )
         });
         assert_eq!(hunks, 2);
         // a changed line is one row side by side and two rows inline
@@ -1075,7 +1119,12 @@ mod view_tests {
         settle(cx);
         assert_eq!(view.read_with(cx, |v, _| v.items().len()), 22);
         let word = view.update(cx, |v, _| {
-            let row = v.rows().iter().find(|r| r.kind == RowKind::Removed).copied().unwrap();
+            let row = v
+                .rows()
+                .iter()
+                .find(|r| r.kind == RowKind::Removed)
+                .copied()
+                .unwrap();
             let pair = v.partner(&row).unwrap();
             v.word_ranges(pair)
         });
@@ -1091,7 +1140,10 @@ mod view_tests {
         settle(cx);
         assert!(git(&dir, &["diff", "--cached", "--stat"]).contains("main.rs"));
         // the view follows: one hunk left in the working tree
-        assert_eq!(view.read_with(cx, |v, _| v.loaded.as_ref().unwrap().diff.hunks.len()), 1);
+        assert_eq!(
+            view.read_with(cx, |v, _| v.loaded.as_ref().unwrap().diff.hunks.len()),
+            1
+        );
 
         let (_, staged) = open(&dir, "main.rs", DiffMode::Staged, cx);
         staged.update(cx, |v, cx| v.unstage_hunk(0, cx));

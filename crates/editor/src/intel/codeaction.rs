@@ -41,7 +41,9 @@ impl Editor {
             return;
         }
         self.lsp.actions_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(350)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(350))
+                .await;
             let Ok(task) = this.update(cx, |this, cx| this.fetch_actions(false, cx)) else {
                 return;
             };
@@ -54,8 +56,15 @@ impl Editor {
         }));
     }
 
-    fn fetch_actions(&mut self, invoked: bool, cx: &mut Context<Self>) -> Task<Option<ActionsState>> {
-        let Some(handle) = self.lsp_handle(cx).filter(|h| h.caps.code_action_provider.is_some()) else {
+    fn fetch_actions(
+        &mut self,
+        invoked: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<ActionsState>> {
+        let Some(handle) = self
+            .lsp_handle(cx)
+            .filter(|h| h.caps.code_action_provider.is_some())
+        else {
             return Task::ready(None);
         };
         let text = self.text(cx);
@@ -91,7 +100,9 @@ impl Editor {
             };
             let items: Vec<CodeActionOrCommand> = list
                 .into_iter()
-                .filter(|a| !matches!(a, CodeActionOrCommand::CodeAction(c) if c.disabled.is_some()))
+                .filter(
+                    |a| !matches!(a, CodeActionOrCommand::CodeAction(c) if c.disabled.is_some()),
+                )
                 .collect();
             (!items.is_empty()).then_some(ActionsState { line, items })
         })
@@ -113,9 +124,13 @@ impl Editor {
         cx.spawn(async move |this, cx| {
             let found = task.await;
             this.update(cx, |_, cx| {
-                let Some(store) = super::store(cx) else { return };
+                let Some(store) = super::store(cx) else {
+                    return;
+                };
                 let Some(state) = found else {
-                    store.update(cx, |s, cx| s.show_notice("No code actions here".into(), false, cx));
+                    store.update(cx, |s, cx| {
+                        s.show_notice("No code actions here".into(), false, cx)
+                    });
                     return;
                 };
                 let weak = cx.entity().downgrade();
@@ -125,7 +140,9 @@ impl Editor {
                     .enumerate()
                     .map(|(ix, action)| {
                         let hint = match action {
-                            CodeActionOrCommand::CodeAction(a) => a.kind.as_ref().map(|k| k.as_str().to_string()),
+                            CodeActionOrCommand::CodeAction(a) => {
+                                a.kind.as_ref().map(|k| k.as_str().to_string())
+                            }
                             _ => None,
                         };
                         let editor: WeakEntity<Editor> = weak.clone();
@@ -145,7 +162,13 @@ impl Editor {
                     })
                     .collect();
                 store.update(cx, |s, cx| {
-                    s.show_picker(PickerSpec { placeholder: "Code actions".into(), source: PickerSource::Static(items) }, cx)
+                    s.show_picker(
+                        PickerSpec {
+                            placeholder: "Code actions".into(),
+                            source: PickerSource::Static(items),
+                        },
+                        cx,
+                    )
                 });
             })
             .ok();
@@ -169,7 +192,9 @@ impl Editor {
                 CodeActionOrCommand::CodeAction(mut a) => {
                     if a.edit.is_none() && a.command.is_none() && can_resolve {
                         let pending = client.request::<CodeActionResolveRequest>(a.clone());
-                        if let Some(Ok(resolved)) = timed(cx, &client, pending, Duration::from_secs(5)).await {
+                        if let Some(Ok(resolved)) =
+                            timed(cx, &client, pending, Duration::from_secs(5)).await
+                        {
                             a = resolved;
                         }
                     }
@@ -179,7 +204,11 @@ impl Editor {
                             .update(cx, |s, cx| {
                                 let summary = s.apply_workspace_edit(edit, enc, cx);
                                 if summary.errors > 0 {
-                                    s.show_notice("Some edits of the action could not be applied".into(), true, cx);
+                                    s.show_notice(
+                                        "Some edits of the action could not be applied".into(),
+                                        true,
+                                        cx,
+                                    );
                                 }
                             })
                             .ok();
@@ -197,7 +226,9 @@ impl Editor {
                     && !e.is_benign()
                 {
                     store
-                        .update(cx, |s, cx| s.show_notice(format!("Command failed: {e}"), true, cx))
+                        .update(cx, |s, cx| {
+                            s.show_notice(format!("Command failed: {e}"), true, cx)
+                        })
                         .ok();
                 }
             }

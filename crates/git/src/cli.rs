@@ -105,9 +105,7 @@ pub fn run_streaming(
             all_err.push_str(&text);
         }
     }
-    let status = child
-        .wait()
-        .map_err(|e| format!("cannot run git: {e}"))?;
+    let status = child.wait().map_err(|e| format!("cannot run git: {e}"))?;
     let stdout = stdout_reader.join().unwrap_or_default();
     if status.success() {
         Ok(stdout)

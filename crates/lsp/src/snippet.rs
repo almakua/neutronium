@@ -56,7 +56,9 @@ fn parse_into(
         let c = chars[*at];
         match c {
             '}' if nested => return,
-            '\\' if *at + 1 < chars.len() && matches!(chars[*at + 1], '$' | '}' | '\\' | ',' | '|') => {
+            '\\' if *at + 1 < chars.len()
+                && matches!(chars[*at + 1], '$' | '}' | '\\' | ',' | '|') =>
+            {
                 out.push(chars[*at + 1]);
                 *count += 1;
                 *at += 2;
@@ -79,7 +81,13 @@ fn read_number(chars: &[char], at: &mut usize) -> Option<usize> {
     while *at < chars.len() && chars[*at].is_ascii_digit() {
         *at += 1;
     }
-    (*at > start).then(|| chars[start..*at].iter().collect::<String>().parse().unwrap_or(0))
+    (*at > start).then(|| {
+        chars[start..*at]
+            .iter()
+            .collect::<String>()
+            .parse()
+            .unwrap_or(0)
+    })
 }
 
 fn read_name(chars: &[char], at: &mut usize) -> String {
@@ -184,7 +192,13 @@ mod tests {
         assert_eq!(s.stops.len(), 3);
         assert_eq!(s.stops[0].ranges, [4..4]);
         assert_eq!(s.stops[1].ranges, [6..6]);
-        assert_eq!(s.stops[2], Stop { index: 0, ranges: vec![7..7] });
+        assert_eq!(
+            s.stops[2],
+            Stop {
+                index: 0,
+                ranges: vec![7..7]
+            }
+        );
     }
 
     #[test]

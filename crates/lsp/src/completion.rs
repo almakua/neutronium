@@ -41,7 +41,11 @@ pub fn filter(items: &[CompletionItem], query: &str) -> Vec<Match> {
     for (index, item) in items.iter().enumerate() {
         let text = filter_text(item);
         if let Some(score) = pattern.score(Utf32Str::new(text, &mut buf), &mut matcher) {
-            out.push(Match { index, score, hits: Vec::new() });
+            out.push(Match {
+                index,
+                score,
+                hits: Vec::new(),
+            });
         }
     }
     out.sort_by(|a, b| {
@@ -54,7 +58,11 @@ pub fn filter(items: &[CompletionItem], query: &str) -> Vec<Match> {
         // highlight only when the label is what was matched
         if filter_text(item) == item.label {
             let mut hits = Vec::new();
-            pattern.indices(Utf32Str::new(&item.label, &mut buf), &mut matcher, &mut hits);
+            pattern.indices(
+                Utf32Str::new(&item.label, &mut buf),
+                &mut matcher,
+                &mut hits,
+            );
             hits.sort_unstable();
             hits.dedup();
             m.hits = hits;
@@ -130,7 +138,10 @@ mod tests {
     use lsp_types::{Position, Range as R, TextEdit};
 
     fn item(label: &str) -> CompletionItem {
-        CompletionItem { label: label.into(), ..Default::default() }
+        CompletionItem {
+            label: label.into(),
+            ..Default::default()
+        }
     }
 
     #[test]

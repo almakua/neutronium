@@ -52,7 +52,10 @@ impl DocSync {
 
     // `edits` are char ranges in the text before the edit, sorted and not overlapping.
     // Changes go out back to front so every range is valid when the server applies it
-    pub fn apply(&mut self, edits: &[(Range<usize>, String)]) -> Vec<TextDocumentContentChangeEvent> {
+    pub fn apply(
+        &mut self,
+        edits: &[(Range<usize>, String)],
+    ) -> Vec<TextDocumentContentChangeEvent> {
         if edits.is_empty() {
             return Vec::new();
         }
@@ -116,7 +119,12 @@ mod tests {
         for batch in batches {
             let batch: Vec<_> = batch
                 .into_iter()
-                .map(|(r, t)| (r.start.min(local.len_chars())..r.end.min(local.len_chars()), t))
+                .map(|(r, t)| {
+                    (
+                        r.start.min(local.len_chars())..r.end.min(local.len_chars()),
+                        t,
+                    )
+                })
                 .collect();
             for (range, text) in batch.iter().rev() {
                 local.remove(range.clone());

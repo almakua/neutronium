@@ -129,12 +129,7 @@ fn rect(x: Pixels, width: Pixels, height: Pixels, color: Hsla) -> AnyElement {
 
 impl Editor {
     // horizontal gestures scroll scroll_x and stop the list from also moving vertically
-    fn scroll_wheel(
-        &mut self,
-        event: &ScrollWheelEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn scroll_wheel(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.wrap.cols().is_some() {
             return;
         }
@@ -286,7 +281,9 @@ impl Editor {
             };
             if !wrapped {
                 let hint_cols = hint_cols_before(&row_hints, usize::MAX);
-                self.max_line_w = self.max_line_w.max(char_w * (line_width + hint_cols) as f32);
+                self.max_line_w = self
+                    .max_line_w
+                    .max(char_w * (line_width + hint_cols) as f32);
             }
             let (seg, origin_cols) = if wrapped {
                 (self.wrap.segment(&chars, sub), 0)
@@ -325,7 +322,14 @@ impl Editor {
                         .left_0()
                         .w_full()
                         .h(lh)
-                        .bg(if marker { Hsla { a: (bg.a * 2.).min(1.), ..bg } } else { bg })
+                        .bg(if marker {
+                            Hsla {
+                                a: (bg.a * 2.).min(1.),
+                                ..bg
+                            }
+                        } else {
+                            bg
+                        })
                         .into_any_element(),
                 );
                 if line == block.start && sub == 0 {
@@ -388,7 +392,14 @@ impl Editor {
                 runs = gpui::combine_highlights(runs, overlays).collect();
             }
             if !row_hints.is_empty() {
-                insert_hints(&mut content, &mut runs, &row_hints, &offsets, seg.start, hint_style);
+                insert_hints(
+                    &mut content,
+                    &mut runs,
+                    &row_hints,
+                    &offsets,
+                    seg.start,
+                    hint_style,
+                );
             }
             layers.push(
                 div()
@@ -535,18 +546,14 @@ impl Render for Editor {
         let signature = self.render_signature(&theme, cx);
         let rename = self.render_rename(&theme, cx);
         let body_context = gpui::KeyContext::parse(&self.key_context_text()).unwrap_or_default();
-        let placeholder = self
-            .mini
-            .clone()
-            .filter(|_| text.is_empty())
-            .map(|hint| {
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(self.gutter_w)
-                    .text_color(theme.muted_fg)
-                    .child(hint)
-            });
+        let placeholder = self.mini.clone().filter(|_| text.is_empty()).map(|hint| {
+            div()
+                .absolute()
+                .top_0()
+                .left(self.gutter_w)
+                .text_color(theme.muted_fg)
+                .child(hint)
+        });
 
         let body = div()
             .key_context(body_context)
@@ -565,9 +572,9 @@ impl Render for Editor {
                     this.mouse_down(event, window, cx)
                 }),
             )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                this.mouse_hover(event, cx)
-            }))
+            .on_mouse_move(
+                cx.listener(|this, event: &MouseMoveEvent, _, cx| this.mouse_hover(event, cx)),
+            )
             .child(
                 canvas(
                     |bounds, _, _| bounds,

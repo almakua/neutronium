@@ -29,16 +29,16 @@ pub use actions::{
 };
 pub use buffer::{Buffer, BufferEvent};
 pub use editor::Editor;
+pub use find::{SearchOptions, build as build_search};
 pub use gitmarks::git_changed;
 pub use highlight::highlight_lines;
-pub use find::{SearchOptions, build as build_search};
 pub use input::{LineInput, LineInputEvent};
 pub use intel::{
     CodeActions, Diag, DocumentSymbols, FindReferences, FormatDocument, GoToDefinition,
     GoToImplementation, GoToTypeDefinition, LspEvent, LspStore, NavigateBack, NavigateForward,
     NextDiagnostic, PickerItem, PickerSource, PickerSpec, PrevDiagnostic, RenameSymbol,
     ServerState, ServerStatus, Severity, ShowDiagnostics, ShowHover, Target, ToggleInlayHints,
-    TriggerCompletion, WorkspaceSymbols, init_store as init_lsp, popup_actions_namespace,
-    severity_by_path, workspace_symbols, config_changed as lsp_config_changed,
+    TriggerCompletion, WorkspaceSymbols, config_changed as lsp_config_changed,
+    init_store as init_lsp, popup_actions_namespace, severity_by_path, workspace_symbols,
 };
 pub use text::Text;

@@ -49,6 +49,11 @@ Core model: a window holds one **split tree** of **panes**; each pane has its ow
 7. **LSP**: completion, diagnostics, hover, go to definition, references, rename, code actions, format on save, inlay hints, signature help
 8. **Polish**: keymap customization, config and theme hot reload, theme picker, Catppuccin flavors, settings UI, session restore, performance pass (startup < 200ms, idle CPU ~0), `.app` + icon + DMG
 8.1 **Fixes after phase 8**: Nerd Fonts support by default, titlebar double click zooms the window
+8.2 **Keys**: cmd+t new tab via target pane rule, cmd+n new window
+9. **Tasks and tests**: auto detected and user defined tasks, task picker, clickable errors in output, test gutter run buttons, test panel, rerun last
+10. **Vim mode**: optional modal editing (normal, insert, visual, operators and motions, text objects, registers, macros, ex commands) integrated with multi cursor, search and LSP
+11. **Multi window and multi root**: full multi window management, several folders per window, saved workspace files
+12. **Debugger (DAP)**: breakpoints, launch and attach, stepping, variables, call stack, watches, debug console, `.neutronium/debug.toml`
 
 Every phase ends with `cargo build` and `cargo clippy` without warnings, plus unit tests for the non UI logic
 
@@ -65,6 +70,13 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 7 done: cmd+click goes to definition only when a server serves the file (alt+click always adds a cursor), inlay hints off with soft wrap, back/forward only for LSP jumps, multi cursor completion inserts plain text on extra cursors
 - Phase 8 done: default keymap is a snapshot of registered bindings (no single table), keymap entries accept only actions without data, settings dropdowns expand inline, startup 115 to 140ms release
 - Phase 8.1 done: nerd symbols as fallback everywhere, default font first installed Nerd Font Mono, titlebar filler areas zoom on double click
+- Phase 8.2 done: `neu <dir>` still opens a new window even if a rootless one exists
+
+## Phase 8.2: Keys
+
+1. **cmd+t**: opens an untitled editor as a new tab in the target pane (phase 6.1 rule 3 without the already open check), same as the current cmd+n behavior
+2. **cmd+n**: opens a brand new window with no root: one empty pane with key hints (including "Open folder" cmd+shift+o and cmd+p disabled until a root exists), sidebar shows an "Open folder" button; no session restore for it, closing it does not quit the app if other windows remain. Opening a folder in that window sets its root as today. Make sure everything keyed by window (IPC routing to the most recent active window, status bar, git model, watcher, LSP roots, session save) works with several windows and with a window without root
+3. Update command palette names, README keys, tests (cmd+t target, new window has no root and does not break IPC routing)
 
 ## Phase 8.1: Fixes after phase 8
 

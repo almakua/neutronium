@@ -90,9 +90,21 @@ fn matches(commit: &git2::Commit, query: &str) -> bool {
     }
     let author = commit.author();
     commit.id().to_string().starts_with(query)
-        || commit.message().unwrap_or_default().to_lowercase().contains(query)
-        || author.name().unwrap_or_default().to_lowercase().contains(query)
-        || author.email().unwrap_or_default().to_lowercase().contains(query)
+        || commit
+            .message()
+            .unwrap_or_default()
+            .to_lowercase()
+            .contains(query)
+        || author
+            .name()
+            .unwrap_or_default()
+            .to_lowercase()
+            .contains(query)
+        || author
+            .email()
+            .unwrap_or_default()
+            .to_lowercase()
+            .contains(query)
 }
 
 fn worker(workdir: &Path, options: &LogOptions, incoming: Receiver<Request>) {

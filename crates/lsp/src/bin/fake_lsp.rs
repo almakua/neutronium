@@ -18,25 +18,40 @@ fn main() {
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
         let id = msg.get("id").cloned();
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
-        let uri = params["textDocument"]["uri"].as_str().unwrap_or("").to_string();
+        let uri = params["textDocument"]["uri"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
         match method {
             "initialize" => {
                 let offered = params["capabilities"]["general"]["positionEncodings"].to_string();
-                enc = if offered.contains("utf-8") { Encoding::Utf8 } else { Encoding::Utf16 };
-                let kind = if enc == Encoding::Utf8 { "utf-8" } else { "utf-16" };
-                send(json!({"jsonrpc": "2.0", "id": id, "result": {"capabilities": {
+                enc = if offered.contains("utf-8") {
+                    Encoding::Utf8
+                } else {
+                    Encoding::Utf16
+                };
+                let kind = if enc == Encoding::Utf8 {
+                    "utf-8"
+                } else {
+                    "utf-16"
+                };
+                send(
+                    json!({"jsonrpc": "2.0", "id": id, "result": {"capabilities": {
                     "positionEncoding": kind,
                     "textDocumentSync": {"openClose": true, "change": 2, "save": {}},
                     "hoverProvider": true,
                     "completionProvider": {"triggerCharacters": ["."]}
-                }, "serverInfo": {"name": "fake"}}}));
+                }, "serverInfo": {"name": "fake"}}}),
+                );
             }
             "textDocument/didOpen" => {
                 let text = params["textDocument"]["text"].as_str().unwrap_or("");
                 docs.insert(uri.clone(), Rope::from_str(text));
                 // a diagnostic over the first char
-                send(json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {
-                    "uri": uri, "diagnostics": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "severity": 1, "message": "fake error"}]}}));
+                send(
+                    json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {
+                    "uri": uri, "diagnostics": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "severity": 1, "message": "fake error"}]}}),
+                );
             }
             "textDocument/didChange" => {
                 let changes: Vec<lsp::types::TextDocumentContentChangeEvent> =
@@ -54,11 +69,15 @@ fn main() {
             "fake/text" => {
                 let doc = docs.get(&uri).cloned().unwrap_or_default();
                 let end = to_position(&doc, doc.len_chars(), enc);
-                send(json!({"jsonrpc": "2.0", "id": id, "result": {"text": doc.to_string(), "end": end}}));
+                send(
+                    json!({"jsonrpc": "2.0", "id": id, "result": {"text": doc.to_string(), "end": end}}),
+                );
             }
             // asks the client for configuration, then answers with what came back
             "fake/ask" => {
-                send(json!({"jsonrpc": "2.0", "id": 9000, "method": "workspace/configuration", "params": {"items": [{"section": "fake"}]}}));
+                send(
+                    json!({"jsonrpc": "2.0", "id": 9000, "method": "workspace/configuration", "params": {"items": [{"section": "fake"}]}}),
+                );
                 let reply = framing::read_message(&mut input).unwrap().unwrap();
                 send(json!({"jsonrpc": "2.0", "id": id, "result": reply["result"]}));
             }

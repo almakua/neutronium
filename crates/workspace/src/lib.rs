@@ -14,7 +14,7 @@ pub use session::{SavedItem, SavedLayout, SavedNode, SavedPane};
 pub use split_tree::{Axis, Direction, PaneId, Side, SplitPath, SplitTree};
 pub use workspace::{
     ActivateTab, CloseTab, FocusPaneDown, FocusPaneLeft, FocusPaneRight, FocusPaneUp, ItemFactory,
-    NewFile, NewTab, NextTab, Open, PrevTab, SplitDown, SplitRight, Workspace, WorkspaceEvent,
+    NewFile, NextTab, Open, PrevTab, SplitDown, SplitRight, Workspace, WorkspaceEvent,
 };
 
 // colors for paths with problems, set by the app from language server diagnostics and read

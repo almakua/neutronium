@@ -95,9 +95,12 @@ impl ListPicker {
         let Some(fetch) = self.fetch.clone() else {
             return;
         };
-        self.modal.update(cx, |m, cx| m.set_status(Some("Searching".into()), cx));
+        self.modal
+            .update(cx, |m, cx| m.set_status(Some("Searching".into()), cx));
         self.task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(120)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
             let Ok(task) = this.update(cx, |_, cx| fetch(query, cx)) else {
                 return;
             };
@@ -119,7 +122,9 @@ impl ListPicker {
         let ranked = rank_strings(&self.haystack, &query, &|_| 0, 300);
         // without a query the server's order is kept
         let order: Vec<(usize, Vec<u32>)> = if query.trim().is_empty() {
-            (0..self.items.len().min(300)).map(|i| (i, Vec::new())).collect()
+            (0..self.items.len().min(300))
+                .map(|i| (i, Vec::new()))
+                .collect()
         } else {
             ranked.into_iter().map(|r| (r.index, r.hits)).collect()
         };
@@ -155,7 +160,10 @@ impl ListPicker {
 
     #[cfg(test)]
     pub fn shown_labels(&self) -> Vec<String> {
-        self.shown.iter().map(|ix| self.items[*ix].label.clone()).collect()
+        self.shown
+            .iter()
+            .map(|ix| self.items[*ix].label.clone())
+            .collect()
     }
 }
 
@@ -195,14 +203,22 @@ mod tests {
             item("src/a.rs:3", "let alpha = 1", hit.clone(), 1),
             item("src/b.rs:9", "fn beta()", hit.clone(), 2),
         ];
-        let spec = PickerSpec { placeholder: "x".into(), source: PickerSource::Static(items) };
+        let spec = PickerSpec {
+            placeholder: "x".into(),
+            source: PickerSource::Static(items),
+        };
         let (picker, vcx) = cx.add_window_view(|window, cx| ListPicker::new(spec, window, cx));
         settle(vcx);
         assert_eq!(picker.read_with(vcx, |p, _| p.shown_labels()).len(), 2);
         // the query matches the detail text too
-        picker.update(vcx, |p, cx| p.modal.update(cx, |m, cx| m.set_query("beta", cx)));
+        picker.update(vcx, |p, cx| {
+            p.modal.update(cx, |m, cx| m.set_query("beta", cx))
+        });
         settle(vcx);
-        assert_eq!(picker.read_with(vcx, |p, _| p.shown_labels()), ["src/b.rs:9"]);
+        assert_eq!(
+            picker.read_with(vcx, |p, _| p.shown_labels()),
+            ["src/b.rs:9"]
+        );
         let accepted = Rc::new(Cell::new(false));
         let flag = accepted.clone();
         vcx.update(|_, cx| {
@@ -215,7 +231,14 @@ mod tests {
             .detach();
         });
         picker.update(vcx, |p, cx| {
-            p.on_modal(p.modal.clone(), &ModalEvent::Accept { index: 0, secondary: false }, cx)
+            p.on_modal(
+                p.modal.clone(),
+                &ModalEvent::Accept {
+                    index: 0,
+                    secondary: false,
+                },
+                cx,
+            )
         });
         assert!(accepted.get());
         assert_eq!(hit.get(), 2);

@@ -35,8 +35,8 @@ Window state (last root, sidebar width, visibility and side, hide ignored, recen
 
 | Key | Action |
 | --- | --- |
-| cmd+n | empty editor as a tab of the pane files go to |
-| cmd+t | empty editor as a tab of the active pane |
+| cmd+t | empty editor as a tab of the pane files go to |
+| cmd+n | new window without a root (open a folder in it with cmd+shift+o) |
 | cmd+w | close the tab (the last tab of a pane closes the pane) |
 | ctrl+tab, cmd+shift+] / [ | next / previous tab of the active pane |
 | cmd+1 to cmd+9 | select the tab by index in the active pane |

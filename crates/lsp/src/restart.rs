@@ -9,7 +9,10 @@ pub struct Backoff {
 
 impl Default for Backoff {
     fn default() -> Self {
-        Self { max: 3, attempts: 0 }
+        Self {
+            max: 3,
+            attempts: 0,
+        }
     }
 }
 

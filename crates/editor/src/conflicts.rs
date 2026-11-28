@@ -27,7 +27,11 @@ pub fn find<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Conflict> {
         } else if line.starts_with(">>>>>>>")
             && let (Some(s), Some(m)) = (start, mid)
         {
-            out.push(Conflict { start: s, mid: m, end: ix });
+            out.push(Conflict {
+                start: s,
+                mid: m,
+                end: ix,
+            });
             start = None;
             mid = None;
         }
@@ -50,12 +54,20 @@ pub fn resolve<'a>(lines: &[&'a str], conflict: Conflict, accept: Accept) -> Vec
 mod tests {
     use super::*;
 
-    const TEXT: &str = "a\n<<<<<<< HEAD\nours1\nours2\n=======\ntheirs\n>>>>>>> topic\nz\n<<<<<<< x\nopen\n";
+    const TEXT: &str =
+        "a\n<<<<<<< HEAD\nours1\nours2\n=======\ntheirs\n>>>>>>> topic\nz\n<<<<<<< x\nopen\n";
 
     #[test]
     fn finds_complete_blocks_only() {
         let conflicts = find(TEXT.lines());
-        assert_eq!(conflicts, vec![Conflict { start: 1, mid: 4, end: 6 }]);
+        assert_eq!(
+            conflicts,
+            vec![Conflict {
+                start: 1,
+                mid: 4,
+                end: 6
+            }]
+        );
     }
 
     #[test]
@@ -64,6 +76,9 @@ mod tests {
         let c = find(TEXT.lines())[0];
         assert_eq!(resolve(&lines, c, Accept::Ours), ["ours1", "ours2"]);
         assert_eq!(resolve(&lines, c, Accept::Theirs), ["theirs"]);
-        assert_eq!(resolve(&lines, c, Accept::Both), ["ours1", "ours2", "theirs"]);
+        assert_eq!(
+            resolve(&lines, c, Accept::Both),
+            ["ours1", "ours2", "theirs"]
+        );
     }
 }

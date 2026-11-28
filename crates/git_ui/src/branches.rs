@@ -150,7 +150,11 @@ impl BranchPicker {
             let new = self.filter.read(cx).text().trim().to_string();
             if !new.is_empty() && new != old {
                 self.model.update(cx, |m, cx| {
-                    m.run("Renaming", move |dir| git::rename_branch(&dir, &old, &new), cx)
+                    m.run(
+                        "Renaming",
+                        move |dir| git::rename_branch(&dir, &old, &new),
+                        cx,
+                    )
                 });
             }
             self.close(cx);
@@ -166,7 +170,11 @@ impl BranchPicker {
     fn choose(&mut self, choice: Choice, cx: &mut Context<Self>) {
         match choice {
             Choice::Create(name) => self.model.update(cx, |m, cx| {
-                m.run("Creating branch", move |dir| git::create_branch(&dir, &name), cx)
+                m.run(
+                    "Creating branch",
+                    move |dir| git::create_branch(&dir, &name),
+                    cx,
+                )
             }),
             Choice::Branch(branch) if branch.current => {}
             Choice::Branch(branch) => self.model.update(cx, |m, cx| {
@@ -182,7 +190,8 @@ impl BranchPicker {
     }
 
     fn start_rename(&mut self, name: String, cx: &mut Context<Self>) {
-        self.filter.update(cx, |input, cx| input.set_text(&name, cx));
+        self.filter
+            .update(cx, |input, cx| input.set_text(&name, cx));
         self.mode = Mode::Rename(name);
         cx.notify();
     }
@@ -250,7 +259,13 @@ impl BranchPicker {
         .detach();
     }
 
-    fn render_choice(&mut self, ix: usize, choice: Choice, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_choice(
+        &mut self,
+        ix: usize,
+        choice: Choice,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let selected = ix == self.selected;
         let row = div()
             .id(("choice", ix))
@@ -306,7 +321,11 @@ impl BranchPicker {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_color(if branch.remote { theme.muted_fg } else { theme.fg })
+                        .text_color(if branch.remote {
+                            theme.muted_fg
+                        } else {
+                            theme.fg
+                        })
                         .child(branch.name.clone()),
                 )
                 .child(
@@ -438,7 +457,9 @@ mod tests {
             let vcx = &mut vcx.clone();
             vcx.run_until_parked();
             // typing a new name offers to create it
-            picker.update(vcx, |p, cx| p.filter.update(cx, |f, cx| f.set_text("feature/x", cx)));
+            picker.update(vcx, |p, cx| {
+                p.filter.update(cx, |f, cx| f.set_text("feature/x", cx))
+            });
             vcx.run_until_parked();
             let first = picker.read_with(vcx, |p, cx| p.choices(cx).first().cloned());
             assert_eq!(first, Some(Choice::Create("feature/x".into())));
@@ -468,7 +489,9 @@ mod tests {
             assert_eq!(names[0], "main");
             assert!(names.contains(&"feature/x".to_string()));
             picker.update(vcx, |p, cx| p.start_rename("feature/x".into(), cx));
-            picker.update(vcx, |p, cx| p.filter.update(cx, |f, cx| f.set_text("feature/y", cx)));
+            picker.update(vcx, |p, cx| {
+                p.filter.update(cx, |f, cx| f.set_text("feature/y", cx))
+            });
             picker.update(vcx, |p, cx| p.confirm(cx));
         }
         settle(cx);
@@ -504,9 +527,15 @@ mod tests {
             branch("origin/new", true, false, 50),
             branch("origin/other", true, false, 70),
         ];
-        let names: Vec<String> = visible_branches(&all, "").into_iter().map(|b| b.name).collect();
+        let names: Vec<String> = visible_branches(&all, "")
+            .into_iter()
+            .map(|b| b.name)
+            .collect();
         assert_eq!(names, ["main", "new", "old", "origin/other"]);
-        let names: Vec<String> = visible_branches(&all, "ot").into_iter().map(|b| b.name).collect();
+        let names: Vec<String> = visible_branches(&all, "ot")
+            .into_iter()
+            .map(|b| b.name)
+            .collect();
         assert_eq!(names, ["origin/other"]);
     }
 }

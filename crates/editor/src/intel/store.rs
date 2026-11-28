@@ -29,7 +29,10 @@ use lsp::{
 use serde_json::{Value, json};
 
 use super::diagnostics::{Diag, Severity, resolve_diagnostics};
-use crate::{Buffer, BufferEvent, change::{Bias, transform_offset}};
+use crate::{
+    Buffer, BufferEvent,
+    change::{Bias, transform_offset},
+};
 
 pub type ServerKey = (&'static str, PathBuf);
 
@@ -311,7 +314,10 @@ impl LspStore {
                 (changed, server.state == ServerState::Ready, &server.client)
             {
                 let settings = settings(&server.over).unwrap_or_else(|| json!({}));
-                client.notify_raw("workspace/didChangeConfiguration", json!({ "settings": settings }));
+                client.notify_raw(
+                    "workspace/didChangeConfiguration",
+                    json!({ "settings": settings }),
+                );
                 refresh = true;
             }
         }
@@ -348,9 +354,8 @@ impl LspStore {
 
     // any server that is up, preferring the one of `near`
     pub fn any_handle(&self, near: Option<&Path>) -> Option<ServerHandle> {
-        near.and_then(|p| self.handle_for_path(p)).or_else(|| {
-            self.docs.keys().find_map(|id| self.handle(*id))
-        })
+        near.and_then(|p| self.handle_for_path(p))
+            .or_else(|| self.docs.keys().find_map(|id| self.handle(*id)))
     }
 
     pub fn diagnostics(&self, buffer: EntityId) -> &[Diag] {
@@ -378,8 +383,10 @@ impl LspStore {
                 m.values()
                     .flatten()
                     .filter(|d| {
-                        (d.range.start.line, d.range.start.character) <= (range.end.line, range.end.character)
-                            && (d.range.end.line, d.range.end.character) >= (range.start.line, range.start.character)
+                        (d.range.start.line, d.range.start.character)
+                            <= (range.end.line, range.end.character)
+                            && (d.range.end.line, d.range.end.character)
+                                >= (range.start.line, range.start.character)
                     })
                     .cloned()
                     .collect()
@@ -562,20 +569,25 @@ impl LspStore {
                         continue;
                     }
                     if let Some(client) = &server.client {
-                        client.notify::<DidChangeTextDocument>(types::DidChangeTextDocumentParams {
-                            text_document: types::VersionedTextDocumentIdentifier::new(
-                                uri.clone(),
-                                sync.version,
-                            ),
-                            content_changes: changes,
-                        });
+                        client.notify::<DidChangeTextDocument>(
+                            types::DidChangeTextDocumentParams {
+                                text_document: types::VersionedTextDocumentIdentifier::new(
+                                    uri.clone(),
+                                    sync.version,
+                                ),
+                                content_changes: changes,
+                            },
+                        );
                     }
                 }
                 cx.emit(LspEvent::DiagnosticsChanged);
             }
             BufferEvent::Saved | BufferEvent::Meta => {
                 let path = buffer.read(cx).path().map(Path::to_path_buf);
-                let moved = self.docs.get(&id).is_some_and(|d| Some(&d.path) != path.as_ref());
+                let moved = self
+                    .docs
+                    .get(&id)
+                    .is_some_and(|d| Some(&d.path) != path.as_ref());
                 if moved {
                     self.detach(id, cx);
                     self.attach(buffer, cx);
@@ -601,7 +613,12 @@ impl LspStore {
 
     // server lifecycle
 
-    fn ensure_server(&mut self, lang: Lang, root: PathBuf, cx: &mut Context<Self>) -> Option<ServerKey> {
+    fn ensure_server(
+        &mut self,
+        lang: Lang,
+        root: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> Option<ServerKey> {
         let key: ServerKey = (lang.key, root.clone());
         if self.servers.contains_key(&key) {
             return Some(key);
@@ -695,7 +712,9 @@ impl LspStore {
             while let Some(event) = incoming.next().await {
                 let key = events_key.clone();
                 if this
-                    .update(cx, |store, cx| store.on_incoming(&key, generation, event, cx))
+                    .update(cx, |store, cx| {
+                        store.on_incoming(&key, generation, event, cx)
+                    })
                     .is_err()
                 {
                     break;
@@ -781,7 +800,13 @@ impl LspStore {
         cx.emit(LspEvent::InlayRefresh);
     }
 
-    fn on_incoming(&mut self, key: &ServerKey, generation: u64, event: Incoming, cx: &mut Context<Self>) {
+    fn on_incoming(
+        &mut self,
+        key: &ServerKey,
+        generation: u64,
+        event: Incoming,
+        cx: &mut Context<Self>,
+    ) {
         let Some(server) = self.servers.get_mut(key) else {
             return;
         };
@@ -815,7 +840,10 @@ impl LspStore {
         server.progress.clear();
         server.watched_files = false;
         let name = server.name.clone();
-        if server.started.is_some_and(|t| t.elapsed() > Duration::from_secs(60)) {
+        if server
+            .started
+            .is_some_and(|t| t.elapsed() > Duration::from_secs(60))
+        {
             server.backoff.reset();
         }
         server.started = None;
@@ -832,7 +860,8 @@ impl LspStore {
                 let restart_key = key.clone();
                 server._restart = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(delay).await;
-                    this.update(cx, |store, cx| store.start(&restart_key, cx)).ok();
+                    this.update(cx, |store, cx| store.start(&restart_key, cx))
+                        .ok();
                 }));
                 self.notice(
                     format!("{name} stopped{code}, restarting (attempt {attempt} of 3) {why}")
@@ -856,7 +885,13 @@ impl LspStore {
         cx.emit(LspEvent::StatusChanged);
     }
 
-    fn on_notification(&mut self, key: &ServerKey, method: &str, params: Value, cx: &mut Context<Self>) {
+    fn on_notification(
+        &mut self,
+        key: &ServerKey,
+        method: &str,
+        params: Value,
+        cx: &mut Context<Self>,
+    ) {
         match method {
             "textDocument/publishDiagnostics" => {
                 let Ok(params) = serde_json::from_value::<PublishDiagnosticsParams>(params) else {
@@ -889,7 +924,10 @@ impl LspStore {
             "window/showMessage" => {
                 let text = params["message"].as_str().unwrap_or_default().to_string();
                 let error = params["type"].as_i64() == Some(1);
-                let name = self.servers.get(key).map_or(String::new(), |s| s.name.clone());
+                let name = self
+                    .servers
+                    .get(key)
+                    .map_or(String::new(), |s| s.name.clone());
                 if !text.is_empty() {
                     self.notice(format!("{name}: {text}"), error, cx);
                 }
@@ -930,7 +968,14 @@ impl LspStore {
         }
     }
 
-    fn on_request(&mut self, key: &ServerKey, id: Value, method: &str, params: Value, cx: &mut Context<Self>) {
+    fn on_request(
+        &mut self,
+        key: &ServerKey,
+        id: Value,
+        method: &str,
+        params: Value,
+        cx: &mut Context<Self>,
+    ) {
         let Some(server) = self.servers.get_mut(key) else {
             return;
         };
@@ -958,9 +1003,10 @@ impl LspStore {
                 client.respond(id, Value::Array(answers));
             }
             "client/registerCapability" => {
-                let watches = params["registrations"]
-                    .as_array()
-                    .is_some_and(|r| r.iter().any(|r| r["method"] == "workspace/didChangeWatchedFiles"));
+                let watches = params["registrations"].as_array().is_some_and(|r| {
+                    r.iter()
+                        .any(|r| r["method"] == "workspace/didChangeWatchedFiles")
+                });
                 if watches {
                     server.watched_files = true;
                 }
@@ -1004,7 +1050,10 @@ impl LspStore {
         let Some(buffer) = doc.buffer.upgrade() else {
             return;
         };
-        let enc = self.servers.get(&doc.key).map_or(Encoding::Utf16, |s| s.enc);
+        let enc = self
+            .servers
+            .get(&doc.key)
+            .map_or(Encoding::Utf16, |s| s.enc);
         let raw: Vec<&Diagnostic> = self
             .raw_diags
             .get(&doc.path)
@@ -1104,7 +1153,9 @@ impl LspStore {
             {
                 client.notify::<DidChangeWatchedFiles>(
                     serde_json::from_value(json!({ "changes": events })).unwrap_or(
-                        types::DidChangeWatchedFilesParams { changes: Vec::new() },
+                        types::DidChangeWatchedFilesParams {
+                            changes: Vec::new(),
+                        },
                     ),
                 );
             }
@@ -1161,7 +1212,10 @@ mod tests {
     use gpui::TestAppContext;
     use std::{cell::RefCell, rc::Rc};
 
-    fn setup(cx: &mut TestAppContext, command: &[&str]) -> (Entity<LspStore>, Rc<RefCell<Vec<String>>>) {
+    fn setup(
+        cx: &mut TestAppContext,
+        command: &[&str],
+    ) -> (Entity<LspStore>, Rc<RefCell<Vec<String>>>) {
         let mut config = theme::Config::default();
         config.lsp.insert(
             "rust".into(),
@@ -1215,7 +1269,9 @@ mod tests {
         cx.executor().allow_parking();
         let (store, notices) = setup(cx, &["/bin/sh", "-c", "exit 3"]);
         let _buffer = open(cx, &store, "c.rs");
-        let state = |cx: &mut TestAppContext| store.read_with(cx, |s, _| s.status().first().map(|s| s.state));
+        let state = |cx: &mut TestAppContext| {
+            store.read_with(cx, |s, _| s.status().first().map(|s| s.state))
+        };
         let mut failed = false;
         for _ in 0..200 {
             std::thread::sleep(Duration::from_millis(50));
@@ -1226,9 +1282,18 @@ mod tests {
                 break;
             }
         }
-        assert!(failed, "state {:?}, notices {:?}", state(cx), notices.borrow());
+        assert!(
+            failed,
+            "state {:?}, notices {:?}",
+            state(cx),
+            notices.borrow()
+        );
         let notices = notices.borrow();
-        assert_eq!(notices.iter().filter(|n| n.contains("restarting")).count(), 3, "{notices:?}");
+        assert_eq!(
+            notices.iter().filter(|n| n.contains("restarting")).count(),
+            3,
+            "{notices:?}"
+        );
         assert!(notices.last().unwrap().contains("not restarted"));
     }
 }

@@ -245,6 +245,8 @@ impl Root {
         self.search = Some(search);
         self.overlay = None;
         self.folder = Some(folder.clone());
+        self.workspace
+            .update(cx, |ws, cx| ws.set_has_root(true, cx));
         if let Some(store) = &self.lsp {
             let root = folder.clone();
             store.update(cx, |store, cx| store.set_root(root, cx));
@@ -1592,9 +1594,14 @@ impl Root {
             .window_control_area(WindowControlArea::Drag)
             // the fillers are the empty area, so the title and branch ignore double clicks
             .child(filler("titlebar-left"))
-            .child(div().flex().items_center().gap_2().child(title).children(
-                branch.map(|b| div().text_xs().opacity(0.7).child(b)),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(title)
+                    .children(branch.map(|b| div().text_xs().opacity(0.7).child(b))),
+            )
             .child(filler("titlebar-right"))
     }
 
@@ -2091,15 +2098,11 @@ fn sidebar_width_at(x: Pixels, window: Pixels, position: SidebarPosition) -> Pix
 
 // empty titlebar area, a double click does what the macOS setting says (zoom or minimize)
 fn filler(id: &'static str) -> impl IntoElement {
-    div()
-        .id(id)
-        .h_full()
-        .flex_1()
-        .on_click(|event, window, _| {
-            if event.click_count() == 2 {
-                window.titlebar_double_click();
-            }
-        })
+    div().id(id).h_full().flex_1().on_click(|event, window, _| {
+        if event.click_count() == 2 {
+            window.titlebar_double_click();
+        }
+    })
 }
 
 impl Render for Root {
@@ -2321,6 +2324,71 @@ mod tests {
         assert_eq!(titles(vcx, ids[2]), ["c.rs"]);
         assert_eq!(titles(vcx, ids[0]).len(), 3);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // a window without a root coexists with a rooted one and `neu` still finds the right window
+    #[gpui::test]
+    async fn a_rootless_window_does_not_break_routing(cx: &mut TestAppContext) {
+        let _guard = reload::HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("neu-rootless-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("home")).unwrap();
+        fs::write(dir.join("a.rs"), "x\n").unwrap();
+        let dir = fs::canonicalize(&dir).unwrap();
+        unsafe { std::env::set_var("HOME", dir.join("home")) };
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            editor::init(cx);
+            files::init(cx);
+            git_ui::init(cx);
+            search_ui::init(cx);
+            terminal::init(cx);
+        });
+        let factory: ItemFactory = Rc::new(|_, cx| Box::new(Editor::empty(cx)));
+        let mut second = cx.clone();
+        let root_dir = dir.clone();
+        let make = factory.clone();
+        let (rooted, vcx) = cx
+            .add_window_view(|window, cx| Root::new(Some(root_dir), Vec::new(), make, window, cx));
+        let make = factory.clone();
+        let (bare, bcx) =
+            second.add_window_view(|window, cx| Root::new(None, Vec::new(), make, window, cx));
+        assert!(bare.read_with(bcx, |r, cx| r.folder().is_none() && !r.session_enabled(cx)));
+
+        // a terminal in the rooted window gives `neu` an origin to route by
+        rooted.update_in(vcx, |r, w, cx| {
+            r.new_terminal(None, Some(Axis::Horizontal), w, cx)
+        });
+        let origin = rooted
+            .read_with(vcx, |r, cx| {
+                r.workspace
+                    .read(cx)
+                    .active_item()
+                    .and_then(|i| i.origin_id(cx))
+            })
+            .unwrap();
+        let (reply, answer) = std::sync::mpsc::channel();
+        let message = crate::IpcMessage {
+            request: Request::Open {
+                paths: vec![spec(&dir.join("a.rs"))],
+                mode: Mode::Tab,
+                origin: Some(origin.to_string()),
+                wait: false,
+            },
+            reply,
+        };
+        bcx.update(|_, cx| crate::route(message, &factory, cx));
+        assert!(answer.recv().unwrap().ok);
+        let titles = |r: &Root, cx: &gpui::App| {
+            let ws = r.workspace.read(cx);
+            ws.pane_ids()
+                .into_iter()
+                .flat_map(|p| ws.pane_titles(p, cx))
+                .collect::<Vec<_>>()
+        };
+        assert!(rooted.read_with(vcx, |r, cx| titles(r, cx).contains(&"a.rs".to_string())));
+        assert!(bare.read_with(bcx, |r, cx| titles(r, cx).is_empty()));
         let _ = fs::remove_dir_all(&dir);
     }
 

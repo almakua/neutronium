@@ -132,10 +132,7 @@ impl Editor {
                 let end = lines.end.min(last);
                 let range = LspRange::new(
                     to_position(text.rope(), text.line_start(start), handle.enc),
-                    Position::new(
-                        end as u32 + 1,
-                        0,
-                    ),
+                    Position::new(end as u32 + 1, 0),
                 );
                 let params = InlayHintParams {
                     work_done_progress_params: Default::default(),
@@ -165,7 +162,12 @@ impl Editor {
                 let text = this.text(cx);
                 let mut hints: Vec<(usize, String)> = list
                     .iter()
-                    .map(|h| (to_offset(text.rope(), h.position, handle.enc), label_text(h)))
+                    .map(|h| {
+                        (
+                            to_offset(text.rope(), h.position, handle.enc),
+                            label_text(h),
+                        )
+                    })
                     .filter(|(_, t)| !t.trim().is_empty())
                     .collect();
                 hints.sort_by_key(|(o, _)| *o);
@@ -195,11 +197,27 @@ mod tests {
             padding_right: r,
             data: None,
         };
-        assert_eq!(label_text(&hint(InlayHintLabel::String(": i32".into()), None, None)), ": i32");
-        assert_eq!(label_text(&hint(InlayHintLabel::String("x:".into()), None, Some(true))), "x: ");
+        assert_eq!(
+            label_text(&hint(InlayHintLabel::String(": i32".into()), None, None)),
+            ": i32"
+        );
+        assert_eq!(
+            label_text(&hint(InlayHintLabel::String("x:".into()), None, Some(true))),
+            "x: "
+        );
         let parts = InlayHintLabel::LabelParts(vec![
-            InlayHintLabelPart { value: "a".into(), tooltip: None, location: None, command: None },
-            InlayHintLabelPart { value: "\nb".into(), tooltip: None, location: None, command: None },
+            InlayHintLabelPart {
+                value: "a".into(),
+                tooltip: None,
+                location: None,
+                command: None,
+            },
+            InlayHintLabelPart {
+                value: "\nb".into(),
+                tooltip: None,
+                location: None,
+                command: None,
+            },
         ]);
         assert_eq!(label_text(&hint(parts, Some(true), None)), " a b");
     }
@@ -210,7 +228,11 @@ mod tests {
             hints: vec![(3, ": a".into()), (12, ": b".into()), (14, ": c".into())],
             ..Default::default()
         };
-        state.transform(&[ChangeSpan { start: 0, old_len: 0, new_len: 5 }]);
+        state.transform(&[ChangeSpan {
+            start: 0,
+            old_len: 0,
+            new_len: 5,
+        }]);
         assert_eq!(state.hints[0].0, 8);
         let line = state.line_hints(10, 18);
         assert_eq!(line.iter().map(|h| h.col).collect::<Vec<_>>(), [7]);

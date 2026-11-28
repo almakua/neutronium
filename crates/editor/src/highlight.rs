@@ -6,7 +6,11 @@ use theme::Syntax as SyntaxColors;
 use crate::{Text, language::language_for_path, render::slot_color, syntax::Syntax};
 
 // per line highlight runs (byte ranges inside the line) for text outside any buffer
-pub fn highlight_lines(path: &Path, text: &str, colors: &SyntaxColors) -> Vec<Vec<(Range<usize>, Hsla)>> {
+pub fn highlight_lines(
+    path: &Path,
+    text: &str,
+    colors: &SyntaxColors,
+) -> Vec<Vec<(Range<usize>, Hsla)>> {
     let lines: Vec<&str> = git::split_lines(text);
     let mut out: Vec<Vec<(Range<usize>, Hsla)>> = vec![Vec::new(); lines.len()];
     let Some(language) = language_for_path(path) else {
@@ -29,7 +33,9 @@ pub fn highlight_lines(path: &Path, text: &str, colors: &SyntaxColors) -> Vec<Ve
     }
     for (range, slot) in spans {
         let color = slot_color(colors, slot);
-        let mut line = starts.partition_point(|s| *s <= range.start).saturating_sub(1);
+        let mut line = starts
+            .partition_point(|s| *s <= range.start)
+            .saturating_sub(1);
         while line < lines.len() && starts[line] < range.end {
             let begin = range.start.max(starts[line]) - starts[line];
             let end = range.end.min(starts[line] + lines[line].len()) - starts[line];
@@ -58,7 +64,11 @@ mod tests {
         assert_eq!(lines[0][0].1, theme.syntax.keyword);
         // the string spans two lines and is clipped to each
         assert!(lines[1].iter().any(|(_, c)| *c == theme.syntax.string));
-        assert!(lines[2].iter().any(|(r, c)| *c == theme.syntax.string && r.start == 0));
+        assert!(
+            lines[2]
+                .iter()
+                .any(|(r, c)| *c == theme.syntax.string && r.start == 0)
+        );
     }
 
     #[test]

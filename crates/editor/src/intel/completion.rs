@@ -2,7 +2,7 @@ use std::{collections::HashMap, ops::Range, time::Duration};
 
 use gpui::{
     AnyElement, Context, FontWeight, HighlightStyle, Hsla, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Styled, StatefulInteractiveElement, StyledText, div, px,
+    MouseButton, ParentElement, StatefulInteractiveElement, Styled, StyledText, div, px,
 };
 use lsp::{
     completion::{Insertion, Match, filter, insertion, word_start},
@@ -17,10 +17,13 @@ use lsp::{
 };
 use theme::Theme;
 
-use super::{markdown, store::{ServerHandle, timed}};
+use super::{
+    markdown,
+    store::{ServerHandle, timed},
+};
 use crate::{
     Editor, Text,
-    change::{ChangeSpan, transform_offset, Bias},
+    change::{Bias, ChangeSpan, transform_offset},
     edit::Plan,
     history::EditKind,
     selection::{Selection, SelectionSet},
@@ -74,10 +77,19 @@ impl SnippetSession {
 fn kind_chip(kind: Option<CompletionItemKind>, theme: &Theme) -> (&'static str, Hsla) {
     let s = &theme.syntax;
     match kind {
-        Some(CompletionItemKind::METHOD | CompletionItemKind::FUNCTION | CompletionItemKind::CONSTRUCTOR) => ("f", s.function),
+        Some(
+            CompletionItemKind::METHOD
+            | CompletionItemKind::FUNCTION
+            | CompletionItemKind::CONSTRUCTOR,
+        ) => ("f", s.function),
         Some(CompletionItemKind::FIELD | CompletionItemKind::PROPERTY) => ("p", s.property),
         Some(CompletionItemKind::VARIABLE) => ("v", s.variable),
-        Some(CompletionItemKind::CLASS | CompletionItemKind::STRUCT | CompletionItemKind::INTERFACE | CompletionItemKind::TYPE_PARAMETER) => ("T", s.r#type),
+        Some(
+            CompletionItemKind::CLASS
+            | CompletionItemKind::STRUCT
+            | CompletionItemKind::INTERFACE
+            | CompletionItemKind::TYPE_PARAMETER,
+        ) => ("T", s.r#type),
         Some(CompletionItemKind::ENUM | CompletionItemKind::ENUM_MEMBER) => ("E", s.r#type),
         Some(CompletionItemKind::MODULE) => ("m", s.r#type),
         Some(CompletionItemKind::KEYWORD) => ("k", s.keyword),
@@ -149,7 +161,9 @@ impl Editor {
                 self.refilter_completion(cx);
             } else {
                 self.lsp.completion_task = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_millis(50)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_millis(50))
+                        .await;
                     this.update(cx, |this, cx| {
                         this.request_completion(CompletionTriggerKind::INVOKED, None, cx)
                     })
@@ -273,7 +287,11 @@ impl Editor {
         let incomplete = state.incomplete;
         self.schedule_resolve(cx);
         if incomplete && !prefix.is_empty() {
-            self.request_completion(CompletionTriggerKind::TRIGGER_FOR_INCOMPLETE_COMPLETIONS, None, cx);
+            self.request_completion(
+                CompletionTriggerKind::TRIGGER_FOR_INCOMPLETE_COMPLETIONS,
+                None,
+                cx,
+            );
         }
         cx.notify();
     }
@@ -317,7 +335,9 @@ impl Editor {
             return;
         }
         self.lsp.resolve_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(80)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(80))
+                .await;
             let Ok(Some((item, client))) = this.update(cx, |this, _| {
                 let state = this.lsp.completion.as_mut()?;
                 state.resolved.insert(index, true);
@@ -380,7 +400,14 @@ impl Editor {
         } else {
             ins.text.clone()
         };
-        let expanded = if ins.snippet { snippet::parse(&source) } else { snippet::Snippet { text: source.clone(), stops: Vec::new() } };
+        let expanded = if ins.snippet {
+            snippet::parse(&source)
+        } else {
+            snippet::Snippet {
+                text: source.clone(),
+                stops: Vec::new(),
+            }
+        };
         let mut edits: Vec<(Range<usize>, String, Role)> =
             vec![(ins.range.clone(), expanded.text.clone(), Role::Main)];
         for (ix, s) in self.selections.items().iter().enumerate() {
@@ -452,7 +479,10 @@ impl Editor {
         let Some(ranges) = session.stops.get(ix) else {
             return;
         };
-        let sels: Vec<Selection> = ranges.iter().map(|r| Selection::new(r.start, r.end)).collect();
+        let sels: Vec<Selection> = ranges
+            .iter()
+            .map(|r| Selection::new(r.start, r.end))
+            .collect();
         self.set_selections(SelectionSet::from_vec(sels, 0), cx);
     }
 
@@ -478,7 +508,11 @@ impl Editor {
         true
     }
 
-    pub(crate) fn render_completion(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_completion(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let state = self.lsp.completion.as_ref()?;
         let text = self.text(cx);
         let origin = self.offset_point(state.anchor, &text);
@@ -490,7 +524,9 @@ impl Editor {
         } else {
             below
         };
-        let left = origin.x.min((self.bounds.get().size.width - px(WIDTH + 12.)).max(px(0.)));
+        let left = origin
+            .x
+            .min((self.bounds.get().size.width - px(WIDTH + 12.)).max(px(0.)));
         let end = (state.top + VISIBLE).min(state.matches.len());
         let mut rows = div().flex().flex_col();
         for pos in state.top..end {
@@ -524,7 +560,14 @@ impl Editor {
                             this.accept_completion(Some(pos), cx);
                         }),
                     )
-                    .child(div().flex_none().w(px(14.)).text_color(color).text_center().child(chip))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(14.))
+                            .text_color(color)
+                            .text_center()
+                            .child(chip),
+                    )
                     .child(
                         div()
                             .flex_none()
@@ -544,7 +587,10 @@ impl Editor {
                     ),
             );
         }
-        let selected_item = state.matches.get(state.selected).map(|m| &state.items[m.index]);
+        let selected_item = state
+            .matches
+            .get(state.selected)
+            .map(|m| &state.items[m.index]);
         let docs = selected_item.and_then(|item| {
             let doc = doc_text(item);
             let sig = item.detail.clone().filter(|d| !d.is_empty());
@@ -574,7 +620,12 @@ impl Editor {
                 .border_color(theme.popover_border)
                 .bg(theme.popover_bg)
                 .text_color(theme.fg)
-                .child(markdown::render(&blocks, theme, self.font_family.clone(), default_ext))
+                .child(markdown::render(
+                    &blocks,
+                    theme,
+                    self.font_family.clone(),
+                    default_ext,
+                ))
         });
         Some(
             div()
@@ -662,7 +713,12 @@ mod tests {
     }
 
     fn insertion(range: Range<usize>, text: &str, snippet: bool) -> Insertion {
-        Insertion { range, text: text.into(), snippet, additional: Vec::new() }
+        Insertion {
+            range,
+            text: text.into(),
+            snippet,
+            additional: Vec::new(),
+        }
     }
 
     #[gpui::test]
@@ -686,7 +742,11 @@ mod tests {
             editor.update(cx, |e, cx| {
                 let text = e.text(cx);
                 // the continuation line takes the indentation of the cursor line
-                e.apply_insertion(insertion(2..5, "fn ${1:name}($2) {\n\t$0\n}", true), &text, cx);
+                e.apply_insertion(
+                    insertion(2..5, "fn ${1:name}($2) {\n\t$0\n}", true),
+                    &text,
+                    cx,
+                );
                 assert_eq!(e.content(cx), "  fn name() {\n  \t\n  }");
                 let first = e.selections.primary();
                 assert_eq!(e.text(cx).text_for_range(first.range()), "name");
@@ -708,7 +768,8 @@ mod tests {
         let editor = editor_with("ab\nab", cx);
         cx.update(|cx| {
             editor.update(cx, |e, cx| {
-                e.selections = SelectionSet::from_vec(vec![Selection::cursor(2), Selection::cursor(5)], 0);
+                e.selections =
+                    SelectionSet::from_vec(vec![Selection::cursor(2), Selection::cursor(5)], 0);
                 let text = e.text(cx);
                 // the primary replaces `ab`, the other cursor replaces the same number of chars
                 e.apply_insertion(insertion(0..2, "abs($0)", true), &text, cx);

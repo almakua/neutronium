@@ -3,10 +3,10 @@ use std::{collections::HashSet, path::PathBuf};
 use editor::Editor;
 use git::{Change, DiffMode};
 use gpui::{
-    AnimationExt, AnyElement, App, AppContext, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
-    InteractiveElement, IntoElement, ParentElement, PromptLevel, Render,
-    StatefulInteractiveElement, Styled, Subscription, UniformListScrollHandle, Window, actions,
-    div, prelude::*, px, rgb, svg, uniform_list,
+    AnimationExt, AnyElement, App, AppContext, ClickEvent, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, ParentElement, PromptLevel,
+    Render, StatefulInteractiveElement, Styled, Subscription, UniformListScrollHandle, Window,
+    actions, div, prelude::*, px, rgb, svg, uniform_list,
 };
 use theme::Theme;
 
@@ -257,7 +257,13 @@ impl GitPanel {
         .detach();
     }
 
-    fn open_entry(&mut self, section: Section, entry: &Entry, clicks: usize, cx: &mut Context<Self>) {
+    fn open_entry(
+        &mut self,
+        section: Section,
+        entry: &Entry,
+        clicks: usize,
+        cx: &mut Context<Self>,
+    ) {
         self.selected = Some((section, entry.path.clone()));
         let Some(workdir) = self.model.read(cx).workdir().map(PathBuf::from) else {
             return;
@@ -505,7 +511,11 @@ impl GitPanel {
             .into_any_element()
     }
 
-    fn render_commit_box(&mut self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_commit_box(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let can_commit = self.can_commit(cx);
         let amend = self.amend;
         let error = self.model.read(cx).commit_error.clone();
@@ -571,7 +581,13 @@ impl GitPanel {
                             )
                             .child("Amend"),
                     )
-                    .child(div().flex_1().text_xs().text_color(theme.muted_fg).child(hint))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_xs()
+                            .text_color(theme.muted_fg)
+                            .child(hint),
+                    )
                     .child(text_button(
                         "commit",
                         &format!("{label} (\u{2318}\u{21a9})"),
@@ -582,7 +598,11 @@ impl GitPanel {
             )
     }
 
-    fn render_toolbar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_toolbar(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let model = self.model.read(cx);
         let status = match (&model.busy, &model.progress) {
             (Some(label), Some(line)) => format!("{label}: {line}"),
@@ -724,7 +744,10 @@ mod tests {
     use crate::testing::{fixture, git, init_theme, settle};
     use gpui::TestAppContext;
 
-    fn open(dir: &std::path::Path, cx: &mut TestAppContext) -> (Entity<GitModel>, Entity<GitPanel>) {
+    fn open(
+        dir: &std::path::Path,
+        cx: &mut TestAppContext,
+    ) -> (Entity<GitModel>, Entity<GitPanel>) {
         init_theme(cx);
         let root = dir.to_path_buf();
         let model = cx.new(|cx| GitModel::new(root, cx));
@@ -740,7 +763,11 @@ mod tests {
         let (model, panel) = open(&dir, cx);
         let counts = |cx: &mut TestAppContext| {
             model.read_with(cx, |m, _| {
-                (m.sections.staged.len(), m.sections.changes.len(), m.head.branch.clone())
+                (
+                    m.sections.staged.len(),
+                    m.sections.changes.len(),
+                    m.head.branch.clone(),
+                )
             })
         };
         assert_eq!(counts(cx), (0, 2, Some("main".into())));
@@ -759,15 +786,22 @@ mod tests {
         // commit needs a message
         assert!(!panel.read_with(cx, |p, cx| p.can_commit(cx)));
         panel.update(cx, |p, cx| {
-            p.message.update(cx, |e, cx| e.set_content("add things\n\nwith a body", cx));
+            p.message
+                .update(cx, |e, cx| e.set_content("add things\n\nwith a body", cx));
         });
         settle(cx);
         assert!(panel.read_with(cx, |p, cx| p.can_commit(cx)));
         panel.update(cx, |p, cx| p.commit(cx));
         settle(cx);
-        assert_eq!(git(&dir, &["log", "-1", "--format=%B"]).trim(), "add things\n\nwith a body");
+        assert_eq!(
+            git(&dir, &["log", "-1", "--format=%B"]).trim(),
+            "add things\n\nwith a body"
+        );
         assert_eq!(counts(cx).0, 0);
-        assert_eq!(panel.read_with(cx, |p, cx| p.message.read(cx).content(cx)), "");
+        assert_eq!(
+            panel.read_with(cx, |p, cx| p.message.read(cx).content(cx)),
+            ""
+        );
 
         // amend prefills the last message, toggling back restores the draft
         panel.update(cx, |p, cx| {
@@ -781,7 +815,10 @@ mod tests {
         );
         panel.update(cx, |p, cx| p.toggle_amend(cx));
         settle(cx);
-        assert_eq!(panel.read_with(cx, |p, cx| p.message.read(cx).content(cx)), "draft");
+        assert_eq!(
+            panel.read_with(cx, |p, cx| p.message.read(cx).content(cx)),
+            "draft"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -810,7 +847,10 @@ mod tests {
         let error = model.read_with(cx, |m, _| m.commit_error.clone());
         assert!(error.unwrap().contains("lint failed"));
         // the message is kept for another try
-        assert_eq!(panel.read_with(cx, |p, cx| p.message.read(cx).content(cx)), "blocked");
+        assert_eq!(
+            panel.read_with(cx, |p, cx| p.message.read(cx).content(cx)),
+            "blocked"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -819,11 +859,21 @@ mod tests {
         let dir = fixture("discard");
         let (model, panel) = open(&dir, cx);
         let fresh = model
-            .read_with(cx, |m, _| m.sections.changes.iter().find(|e| e.name == "fresh.txt").cloned())
+            .read_with(cx, |m, _| {
+                m.sections
+                    .changes
+                    .iter()
+                    .find(|e| e.name == "fresh.txt")
+                    .cloned()
+            })
             .unwrap();
         assert_eq!(fresh.change, Change::Untracked);
         model.update(cx, |m, cx| {
-            m.run("Discarding", |dir| git::discard(&dir, "fresh.txt", true), cx)
+            m.run(
+                "Discarding",
+                |dir| git::discard(&dir, "fresh.txt", true),
+                cx,
+            )
         });
         settle(cx);
         assert!(!dir.join("fresh.txt").exists());

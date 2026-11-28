@@ -102,7 +102,10 @@ impl ThemePicker {
 
     #[cfg(test)]
     fn shown_names(&self) -> Vec<String> {
-        self.shown.iter().map(|ix| self.names[*ix].clone()).collect()
+        self.shown
+            .iter()
+            .map(|ix| self.names[*ix].clone())
+            .collect()
     }
 }
 
@@ -144,19 +147,40 @@ mod tests {
             .detach();
         });
         // opens on the current theme, moving down previews the next one
-        assert_eq!(picker.read_with(vcx, |p, cx| p.modal.read(cx).selected()), 3);
+        assert_eq!(
+            picker.read_with(vcx, |p, cx| p.modal.read(cx).selected()),
+            3
+        );
         picker.update(vcx, |p, cx| {
             p.modal.update(cx, |m, cx| m.step(true, cx));
         });
         assert_eq!(events.borrow().last().unwrap(), "preview dark");
         // typing narrows the list and previews the best match
-        picker.update(vcx, |p, cx| p.modal.update(cx, |m, cx| m.set_query("macch", cx)));
-        settle(vcx);
-        assert_eq!(picker.read_with(vcx, |p, _| p.shown_names()), ["catppuccin-macchiato"]);
-        assert_eq!(events.borrow().last().unwrap(), "preview catppuccin-macchiato");
         picker.update(vcx, |p, cx| {
-            p.on_modal(p.modal.clone(), &ModalEvent::Accept { index: 0, secondary: false }, cx)
+            p.modal.update(cx, |m, cx| m.set_query("macch", cx))
         });
-        assert_eq!(events.borrow().last().unwrap(), "accept catppuccin-macchiato");
+        settle(vcx);
+        assert_eq!(
+            picker.read_with(vcx, |p, _| p.shown_names()),
+            ["catppuccin-macchiato"]
+        );
+        assert_eq!(
+            events.borrow().last().unwrap(),
+            "preview catppuccin-macchiato"
+        );
+        picker.update(vcx, |p, cx| {
+            p.on_modal(
+                p.modal.clone(),
+                &ModalEvent::Accept {
+                    index: 0,
+                    secondary: false,
+                },
+                cx,
+            )
+        });
+        assert_eq!(
+            events.borrow().last().unwrap(),
+            "accept catppuccin-macchiato"
+        );
     }
 }

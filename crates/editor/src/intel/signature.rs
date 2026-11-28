@@ -14,7 +14,10 @@ use lsp::{
 };
 use theme::Theme;
 
-use super::{markdown, store::{ServerHandle, timed}};
+use super::{
+    markdown,
+    store::{ServerHandle, timed},
+};
 use crate::Editor;
 
 pub(crate) struct SignatureState {
@@ -56,7 +59,12 @@ impl Editor {
         }
     }
 
-    pub(crate) fn signature_typed(&mut self, ch: char, handle: &ServerHandle, cx: &mut Context<Self>) {
+    pub(crate) fn signature_typed(
+        &mut self,
+        ch: char,
+        handle: &ServerHandle,
+        cx: &mut Context<Self>,
+    ) {
         let Some(provider) = &handle.caps.signature_help_provider else {
             return;
         };
@@ -75,7 +83,12 @@ impl Editor {
         }
     }
 
-    pub(crate) fn request_signature(&mut self, triggered: bool, ch: Option<char>, cx: &mut Context<Self>) {
+    pub(crate) fn request_signature(
+        &mut self,
+        triggered: bool,
+        ch: Option<char>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(handle) = self.lsp_handle(cx) else {
             return;
         };
@@ -105,7 +118,9 @@ impl Editor {
         let client = handle.client.clone();
         let pending = client.request::<SignatureHelpRequest>(params);
         self.lsp.signature_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(20)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(20))
+                .await;
             let result = timed(cx, &client, pending, Duration::from_secs(3)).await;
             this.update(cx, |this, cx| match result {
                 Some(Ok(Some(help))) if !help.signatures.is_empty() => this.set_signature(help, cx),
@@ -140,10 +155,17 @@ impl Editor {
     }
 
     pub(crate) fn has_overloads(&self) -> bool {
-        self.lsp.signature.as_ref().is_some_and(|s| s.sigs.len() > 1)
+        self.lsp
+            .signature
+            .as_ref()
+            .is_some_and(|s| s.sigs.len() > 1)
     }
 
-    pub(crate) fn render_signature(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_signature(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let state = self.lsp.signature.as_ref()?;
         let sig = state.sigs.get(state.active)?;
         let text = self.text(cx);
@@ -190,10 +212,17 @@ impl Editor {
                 div()
                     .max_h(px(120.))
                     .overflow_hidden()
-                    .child(markdown::render(&blocks, theme, self.font_family.clone(), "rs")),
+                    .child(markdown::render(
+                        &blocks,
+                        theme,
+                        self.font_family.clone(),
+                        "rs",
+                    )),
             );
         }
-        let left = origin.x.min((self.bounds.get().size.width - px(520.)).max(px(0.)));
+        let left = origin
+            .x
+            .min((self.bounds.get().size.width - px(520.)).max(px(0.)));
         Some(
             div()
                 .id("lsp-signature")
@@ -228,7 +257,10 @@ mod tests {
             parameters: Some(
                 params
                     .into_iter()
-                    .map(|label| ParameterInformation { label, documentation: None })
+                    .map(|label| ParameterInformation {
+                        label,
+                        documentation: None,
+                    })
                     .collect(),
             ),
             active_parameter: None,
@@ -237,9 +269,15 @@ mod tests {
 
     #[test]
     fn simple_and_offset_labels() {
-        let s = sig("fn f(a: i32, b: u8)", vec![ParameterLabel::Simple("b: u8".into())]);
+        let s = sig(
+            "fn f(a: i32, b: u8)",
+            vec![ParameterLabel::Simple("b: u8".into())],
+        );
         assert_eq!(param_range(&s, Some(0)), Some(13..18));
-        let s = sig("fn f(a: i32, b: u8)", vec![ParameterLabel::LabelOffsets([5, 11])]);
+        let s = sig(
+            "fn f(a: i32, b: u8)",
+            vec![ParameterLabel::LabelOffsets([5, 11])],
+        );
         assert_eq!(param_range(&s, Some(0)), Some(5..11));
         assert_eq!(param_range(&s, Some(3)), None);
         assert_eq!(param_range(&s, None), None);

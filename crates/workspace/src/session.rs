@@ -173,9 +173,7 @@ impl Workspace {
                 state.active = near(pane.active)
                     .or_else(|| landed.iter().rev().find_map(|l| *l))
                     .unwrap_or(0);
-                state.preview = pane
-                    .preview
-                    .and_then(|p| landed.get(p).copied().flatten());
+                state.preview = pane.preview.and_then(|p| landed.get(p).copied().flatten());
             }
         }
         // a pane whose tabs all failed to open is not worth showing

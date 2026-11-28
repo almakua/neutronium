@@ -1,4 +1,9 @@
-use std::{collections::HashMap, path::{Path, PathBuf}, rc::Rc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui::{App, AppContext, Context, Entity};
 use lsp::{
@@ -47,7 +52,11 @@ fn locations(response: GotoDefinitionResponse) -> Vec<Location> {
 }
 
 // turns server ranges into editor positions, reading files that are not open
-pub(crate) fn resolve(locs: Vec<Location>, enc: Encoding, open: &HashMap<PathBuf, Rope>) -> Vec<Resolved> {
+pub(crate) fn resolve(
+    locs: Vec<Location>,
+    enc: Encoding,
+    open: &HashMap<PathBuf, Rope>,
+) -> Vec<Resolved> {
     let mut cache: HashMap<PathBuf, Option<Rope>> = HashMap::new();
     let mut out = Vec::new();
     for loc in locs {
@@ -58,7 +67,11 @@ pub(crate) fn resolve(locs: Vec<Location>, enc: Encoding, open: &HashMap<PathBuf
             Some(r) => Some(r.clone()),
             None => cache
                 .entry(path.clone())
-                .or_insert_with(|| std::fs::read_to_string(&path).ok().map(|t| Rope::from_str(&t)))
+                .or_insert_with(|| {
+                    std::fs::read_to_string(&path)
+                        .ok()
+                        .map(|t| Rope::from_str(&t))
+                })
                 .clone(),
         };
         let Some(rope) = rope else { continue };
@@ -122,7 +135,14 @@ fn open_ropes(paths: &[PathBuf], cx: &App) -> HashMap<PathBuf, Rope> {
         .collect()
 }
 
-fn navigate_item(store: &Entity<LspStore>, from: Option<Target>, label: String, detail: Option<String>, hint: Option<String>, target: Target) -> PickerItem {
+fn navigate_item(
+    store: &Entity<LspStore>,
+    from: Option<Target>,
+    label: String,
+    detail: Option<String>,
+    hint: Option<String>,
+    target: Target,
+) -> PickerItem {
     let store = store.clone();
     PickerItem {
         label,
@@ -140,7 +160,12 @@ impl Editor {
         let buffer = self.buffer.read(cx);
         let path = buffer.path()?.to_path_buf();
         let (line, col) = buffer.text().point(self.selections.primary().head);
-        Some(Target { path, line: line + 1, col: col + 1, len: 0 })
+        Some(Target {
+            path,
+            line: line + 1,
+            col: col + 1,
+            len: 0,
+        })
     }
 
     // go to definition and friends for the symbol at the cursor
@@ -182,7 +207,9 @@ impl Editor {
                         text_document_position: position,
                         work_done_progress_params: Default::default(),
                         partial_result_params: Default::default(),
-                        context: ReferenceContext { include_declaration: true },
+                        context: ReferenceContext {
+                            include_declaration: true,
+                        },
                     });
                     match timed(cx, &client, pending, limit).await {
                         Some(Ok(Some(list))) => list,
@@ -212,8 +239,10 @@ impl Editor {
                 }
             };
             let Ok(open) = this.update(cx, |_, cx| {
-                let paths: Vec<PathBuf> =
-                    locs.iter().filter_map(|l| lsp::uri::to_path(&l.uri)).collect();
+                let paths: Vec<PathBuf> = locs
+                    .iter()
+                    .filter_map(|l| lsp::uri::to_path(&l.uri))
+                    .collect();
                 open_ropes(&paths, cx)
             }) else {
                 return;
@@ -237,11 +266,13 @@ impl Editor {
         if handle.caps.document_symbol_provider.is_none() {
             return;
         }
-        let pending = handle.client.request::<DocumentSymbolRequest>(DocumentSymbolParams {
-            text_document: TextDocumentIdentifier::new(lsp::uri::from_path(&handle.path)),
-            work_done_progress_params: Default::default(),
-            partial_result_params: Default::default(),
-        });
+        let pending = handle
+            .client
+            .request::<DocumentSymbolRequest>(DocumentSymbolParams {
+                text_document: TextDocumentIdentifier::new(lsp::uri::from_path(&handle.path)),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            });
         let from = self.current_target(cx);
         let client = handle.client.clone();
         let path = handle.path.clone();
@@ -256,7 +287,11 @@ impl Editor {
                 let mut rows: Vec<(String, Option<String>, String, lsp::types::Range)> = Vec::new();
                 match response {
                     DocumentSymbolResponse::Nested(list) => {
-                        fn walk(out: &mut Vec<(String, Option<String>, String, lsp::types::Range)>, list: &[lsp::types::DocumentSymbol], depth: usize) {
+                        fn walk(
+                            out: &mut Vec<(String, Option<String>, String, lsp::types::Range)>,
+                            list: &[lsp::types::DocumentSymbol],
+                            depth: usize,
+                        ) {
                             for s in list {
                                 out.push((
                                     format!("{}{}", "  ".repeat(depth), s.name),
@@ -273,7 +308,12 @@ impl Editor {
                     }
                     DocumentSymbolResponse::Flat(list) => {
                         for s in list {
-                            rows.push((s.name, s.container_name, kind_name(s.kind).to_string(), s.location.range));
+                            rows.push((
+                                s.name,
+                                s.container_name,
+                                kind_name(s.kind).to_string(),
+                                s.location.range,
+                            ));
                         }
                     }
                 }
@@ -287,18 +327,25 @@ impl Editor {
                             path: path.clone(),
                             line: line + 1,
                             col: col + 1,
-                            len: end.saturating_sub(start).min(text.line_len(line).saturating_sub(col)),
+                            len: end
+                                .saturating_sub(start)
+                                .min(text.line_len(line).saturating_sub(col)),
                         };
                         navigate_item(&store, from.clone(), label, detail, Some(kind), target)
                     })
                     .collect();
                 if items.is_empty() {
-                    store.update(cx, |s, cx| s.show_notice("No symbols in this file".into(), false, cx));
+                    store.update(cx, |s, cx| {
+                        s.show_notice("No symbols in this file".into(), false, cx)
+                    });
                     return;
                 }
                 store.update(cx, |s, cx| {
                     s.show_picker(
-                        PickerSpec { placeholder: "Go to symbol in file".into(), source: PickerSource::Static(items) },
+                        PickerSpec {
+                            placeholder: "Go to symbol in file".into(),
+                            source: PickerSource::Static(items),
+                        },
                         cx,
                     )
                 });
@@ -345,11 +392,21 @@ fn finish_nav(
         NavKind::TypeDefinition => "Type definitions".into(),
         NavKind::Implementation => "Implementations".into(),
     };
-    store.show_picker(PickerSpec { placeholder, source: PickerSource::Static(items) }, cx);
+    store.show_picker(
+        PickerSpec {
+            placeholder,
+            source: PickerSource::Static(items),
+        },
+        cx,
+    );
 }
 
 // the picker of symbols across the workspace, queried as you type
-pub fn workspace_symbols(near: Option<PathBuf>, from: Option<Target>, cx: &App) -> Option<PickerSpec> {
+pub fn workspace_symbols(
+    near: Option<PathBuf>,
+    from: Option<Target>,
+    cx: &App,
+) -> Option<PickerSpec> {
     let store = super::store(cx)?;
     store.read(cx).any_handle(near.as_deref())?;
     let query_store = store.clone();
@@ -361,16 +418,22 @@ pub fn workspace_symbols(near: Option<PathBuf>, from: Option<Target>, cx: &App) 
             let from = from.clone();
             cx.spawn(async move |cx| {
                 let Ok(Some(handle)) = store.update(cx, |s, _| {
-                    s.any_handle(near.as_deref()).filter(|h| h.caps.workspace_symbol_provider.is_some())
+                    s.any_handle(near.as_deref())
+                        .filter(|h| h.caps.workspace_symbol_provider.is_some())
                 }) else {
                     return Vec::new();
                 };
-                let pending = handle.client.request::<WorkspaceSymbolRequest>(WorkspaceSymbolParams {
-                    query,
-                    work_done_progress_params: Default::default(),
-                    partial_result_params: Default::default(),
-                });
-                let Some(Ok(Some(response))) = timed(cx, &handle.client, pending, Duration::from_secs(5)).await else {
+                let pending =
+                    handle
+                        .client
+                        .request::<WorkspaceSymbolRequest>(WorkspaceSymbolParams {
+                            query,
+                            work_done_progress_params: Default::default(),
+                            partial_result_params: Default::default(),
+                        });
+                let Some(Ok(Some(response))) =
+                    timed(cx, &handle.client, pending, Duration::from_secs(5)).await
+                else {
                     return Vec::new();
                 };
                 symbol_items(response, &handle, &store, from, cx).await
@@ -390,7 +453,14 @@ async fn symbol_items(
     let mut raw: Vec<(String, Option<String>, SymbolKind, Location, bool)> = Vec::new();
     match response {
         WorkspaceSymbolResponse::Flat(list) => {
-            for SymbolInformation { name, kind, location, container_name, .. } in list {
+            for SymbolInformation {
+                name,
+                kind,
+                location,
+                container_name,
+                ..
+            } in list
+            {
                 raw.push((name, container_name, kind, location, true));
             }
         }
@@ -410,21 +480,30 @@ async fn symbol_items(
         }
     }
     let locs: Vec<Location> = raw.iter().map(|r| r.3.clone()).collect();
-    let paths: Vec<PathBuf> = locs.iter().filter_map(|l| lsp::uri::to_path(&l.uri)).collect();
+    let paths: Vec<PathBuf> = locs
+        .iter()
+        .filter_map(|l| lsp::uri::to_path(&l.uri))
+        .collect();
     let open = cx.update(|cx| open_ropes(&paths, cx)).unwrap_or_default();
     let enc = handle.enc;
-    let resolved = cx.background_spawn(async move { resolve(locs, enc, &open) }).await;
+    let resolved = cx
+        .background_spawn(async move { resolve(locs, enc, &open) })
+        .await;
     // resolve skips unreadable files, so match by position in the list of those kept
     let mut iter = resolved.into_iter();
     let mut items = Vec::new();
     for (name, container, kind, loc, _) in raw {
-        let Some(path) = lsp::uri::to_path(&loc.uri) else { continue };
+        let Some(path) = lsp::uri::to_path(&loc.uri) else {
+            continue;
+        };
         if !path.is_file() && !paths.contains(&path) {
             continue;
         }
         let Some(r) = iter.next() else { break };
         let detail = {
-            let rel = store.update(cx, |s, _| s.relative(&path)).unwrap_or_default();
+            let rel = store
+                .update(cx, |s, _| s.relative(&path))
+                .unwrap_or_default();
             match container {
                 Some(c) if !c.is_empty() => format!("{c}  {rel}"),
                 _ => rel,
@@ -433,7 +512,14 @@ async fn symbol_items(
         let target = r.target;
         let item = store
             .update(cx, |_, cx| {
-                navigate_item(&cx.entity(), from.clone(), name, Some(detail), Some(kind_name(kind).to_string()), target)
+                navigate_item(
+                    &cx.entity(),
+                    from.clone(),
+                    name,
+                    Some(detail),
+                    Some(kind_name(kind).to_string()),
+                    target,
+                )
             })
             .ok();
         items.extend(item);

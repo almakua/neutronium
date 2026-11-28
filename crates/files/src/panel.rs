@@ -7,13 +7,13 @@ use std::{
 };
 
 use editor::{Buffer, LineInput, LineInputEvent};
-use workspace::Open;
 use futures::StreamExt;
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Pixels,
     Point, PromptLevel, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle,
     Window, actions, px,
 };
+use workspace::Open;
 
 use crate::{
     ops::{self, MoveError},
@@ -572,7 +572,11 @@ impl FilesPanel {
             // a single click previews, a double click keeps the tab
             Kind::File => cx.emit(FilesEvent::Open {
                 path: path.to_path_buf(),
-                how: if clicks >= 2 { Open::Tab } else { Open::Preview },
+                how: if clicks >= 2 {
+                    Open::Tab
+                } else {
+                    Open::Preview
+                },
             }),
             Kind::Dir => {}
         }
