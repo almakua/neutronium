@@ -13,7 +13,7 @@ use gpui::{
     HighlightStyle, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, PromptLevel,
     Render, ScrollStrategy, ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled,
     StyledText, Subscription, Task, TouchPhase, UniformListScrollHandle, Window, actions, canvas,
-    div, font, prelude::*, px, uniform_list,
+    div, prelude::*, px, uniform_list,
 };
 use theme::{Config, Theme};
 use workspace::Item;
@@ -829,7 +829,7 @@ impl Render for DiffView {
         let line_height = (size * 1.5).round();
         let font_id = window
             .text_system()
-            .resolve_font(&font(config.font_family.clone()));
+            .resolve_font(&theme::fonts::with_symbols(config.font_family.clone()));
         let char_w = window.text_system().ch_advance(font_id, size).unwrap_or(px(8.));
         let max_line = self.loaded.as_ref().map_or(0, |l| l.old_lines.len().max(l.new_lines.len()));
         let number_w = char_w * (max_line.to_string().len().max(3) as f32) + px(14.);

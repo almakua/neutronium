@@ -1590,9 +1590,12 @@ impl Root {
             .text_sm()
             .text_color(theme.muted_fg)
             .window_control_area(WindowControlArea::Drag)
-            .gap_2()
-            .child(title)
-            .children(branch.map(|b| div().text_xs().opacity(0.7).child(b)))
+            // the fillers are the empty area, so the title and branch ignore double clicks
+            .child(filler("titlebar-left"))
+            .child(div().flex().items_center().gap_2().child(title).children(
+                branch.map(|b| div().text_xs().opacity(0.7).child(b)),
+            ))
+            .child(filler("titlebar-right"))
     }
 
     fn sidebar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -2086,6 +2089,19 @@ fn sidebar_width_at(x: Pixels, window: Pixels, position: SidebarPosition) -> Pix
     width.clamp(px(MIN_SIDEBAR), px(MAX_SIDEBAR))
 }
 
+// empty titlebar area, a double click does what the macOS setting says (zoom or minimize)
+fn filler(id: &'static str) -> impl IntoElement {
+    div()
+        .id(id)
+        .h_full()
+        .flex_1()
+        .on_click(|event, window, _| {
+            if event.click_count() == 2 {
+                window.titlebar_double_click();
+            }
+        })
+}
+
 impl Render for Root {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
@@ -2114,6 +2130,7 @@ impl Render for Root {
             .bg(theme.bg)
             .text_color(theme.fg)
             .when_some(ui_font, |d, family| d.font_family(family))
+            .map(theme::fonts::inherit_symbols)
             .on_action(cx.listener(Self::open_dialog))
             .on_action(cx.listener(Self::open_folder))
             .on_action(cx.listener(Self::toggle_sidebar))

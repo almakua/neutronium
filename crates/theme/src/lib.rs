@@ -1,5 +1,6 @@
 mod config;
 mod edit;
+pub mod fonts;
 
 pub use config::{Config, LspConfig, SidebarPosition};
 pub use edit::{Setting, edit_config_text, set_config_value};

@@ -3,7 +3,7 @@ use std::ops::Range;
 use gpui::{
     AnyElement, Context, DispatchPhase, ElementInputHandler, HighlightStyle, Hsla,
     InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Pixels, Render, ScrollWheelEvent, Styled, StyledText, TouchPhase, Window, canvas, div, font,
+    Pixels, Render, ScrollWheelEvent, Styled, StyledText, TouchPhase, Window, canvas, div,
     prelude::*, px, uniform_list,
 };
 use theme::{Syntax as SyntaxColors, Theme};
@@ -488,7 +488,7 @@ impl Render for Editor {
         let theme = cx.global::<Theme>().clone();
         let font_id = window
             .text_system()
-            .resolve_font(&font(self.font_family.clone()));
+            .resolve_font(&theme::fonts::with_symbols(self.font_family.clone()));
         self.char_w = window
             .text_system()
             .ch_advance(font_id, self.font_size)
@@ -554,7 +554,7 @@ impl Render for Editor {
             .flex_1()
             .min_h_0()
             .relative()
-            .font_family(self.font_family.clone())
+            .font(theme::fonts::with_symbols(self.font_family.clone()))
             .text_size(self.font_size)
             .line_height(line_height)
             .on_mouse_down(

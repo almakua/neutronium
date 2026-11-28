@@ -3,7 +3,7 @@ use std::ops::Range;
 use gpui::{
     App, Bounds, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, InteractiveElement, IntoElement, KeyBinding, ParentElement, Pixels, Render,
-    SharedString, Styled, UTF16Selection, Window, actions, canvas, div, font, prelude::*, px,
+    SharedString, Styled, UTF16Selection, Window, actions, canvas, div, prelude::*, px,
 };
 use theme::{Config, Theme};
 
@@ -249,7 +249,7 @@ impl Render for LineInput {
         let size = px(config.font_size);
         let font_id = window
             .text_system()
-            .resolve_font(&font(config.font_family.clone()));
+            .resolve_font(&theme::fonts::with_symbols(config.font_family.clone()));
         let char_w = window
             .text_system()
             .ch_advance(font_id, size)

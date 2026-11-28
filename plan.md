@@ -48,6 +48,7 @@ Core model: a window holds one **split tree** of **panes**; each pane has its ow
 6.1 **Pane model rework**: per pane tab bars (no window tabs), smart target pane for files and terminals, single click preview in explorer, empty editor on cmd+n and tab bar double click, tab drag and drop
 7. **LSP**: completion, diagnostics, hover, go to definition, references, rename, code actions, format on save, inlay hints, signature help
 8. **Polish**: keymap customization, config and theme hot reload, theme picker, Catppuccin flavors, settings UI, session restore, performance pass (startup < 200ms, idle CPU ~0), `.app` + icon + DMG
+8.1 **Fixes after phase 8**: Nerd Fonts support by default, titlebar double click zooms the window
 
 Every phase ends with `cargo build` and `cargo clippy` without warnings, plus unit tests for the non UI logic
 
@@ -63,6 +64,13 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 6.1 done: startup shows one empty pane with hints, explorer preview keeps focus in the tree, split/terminal fill the only empty pane, new tabs open after the active tab, cmd+\ on history opens an empty editor
 - Phase 7 done: cmd+click goes to definition only when a server serves the file (alt+click always adds a cursor), inlay hints off with soft wrap, back/forward only for LSP jumps, multi cursor completion inserts plain text on extra cursors
 - Phase 8 done: default keymap is a snapshot of registered bindings (no single table), keymap entries accept only actions without data, settings dropdowns expand inline, startup 115 to 140ms release
+- Phase 8.1 done: nerd symbols as fallback everywhere, default font first installed Nerd Font Mono, titlebar filler areas zoom on double click
+
+## Phase 8.1: Fixes after phase 8
+
+1. **Nerd Fonts by default**: embed `SymbolsNerdFontMono-Regular.ttf` (Nerd Fonts symbols only release, MIT; license file next to it, credit in README) under `crates/theme/assets/fonts`, load it at startup with `cx.text_system().add_fonts`, and add it as a font fallback (gpui `FontFallbacks`) for editor, terminal, UI and file tree text, so icons render with any primary font. Default `font_family`/`terminal_font_family` when unset: first installed of `JetBrainsMono Nerd Font Mono`, `Hack Nerd Font Mono`, `FiraCode Nerd Font Mono`, `MesloLGS Nerd Font Mono`, else `Menlo` (detect with the gpui text system font list once at startup). Terminal: nerd glyphs keep the cell grid (no shifting of following cells), wide icon glyphs may overflow into the next cell when it is empty like other terminals do. Test with powerline/starship style prompts (e.g. `printf` of U+E0B0, U+F418, U+E718 in the terminal) and in the editor
+2. **Titlebar double click**: double click on empty titlebar area (not on buttons, root name or branch pill) calls `window.titlebar_double_click()` so it honors the macOS setting (zoom or minimize). Also make the empty pane tab bar area double click keep opening an empty editor (unchanged), only the titlebar strip zooms
+3. Tests: font family resolution order, fallback present in the font used by editor/terminal; clippy clean
 
 ## Phase 8: Polish
 

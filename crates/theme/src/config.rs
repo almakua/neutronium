@@ -67,7 +67,7 @@ impl Default for Config {
         Self {
             theme: crate::DEFAULT_THEME.into(),
             ui_font_family: None,
-            font_family: "Menlo".into(),
+            font_family: crate::fonts::default_mono_family(),
             font_size: 13.0,
             soft_wrap: false,
             terminal_font_family: None,

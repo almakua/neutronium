@@ -122,6 +122,7 @@ fn main() {
         let _ = url_tx.unbounded_send(IpcMessage { request, reply });
     });
     app.run(move |cx: &mut App| {
+        theme::fonts::init(cx);
         let config = Config::load();
         cx.set_global(State::load());
         cx.set_global(Theme::by_name(&config.theme));

@@ -162,7 +162,7 @@ impl FrameBuilder {
 impl Terminal {
     // regular, bold, italic, bold italic
     fn fonts(&self) -> [Font; 4] {
-        let base = font(self.font_family.clone());
+        let base = theme::fonts::with_symbols(self.font_family.clone());
         [
             base.clone(),
             base.clone().bold(),
@@ -180,7 +180,7 @@ impl Terminal {
         self.font_size = px(config.terminal_font_size.unwrap_or(config.font_size));
         let id = window
             .text_system()
-            .resolve_font(&font(self.font_family.clone()));
+            .resolve_font(&theme::fonts::with_symbols(self.font_family.clone()));
         self.cell_w = window
             .text_system()
             .ch_advance(id, self.font_size)
