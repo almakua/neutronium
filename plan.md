@@ -74,6 +74,26 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 9 done: tests found by tree-sitter tree walk, go test -v text parsing, task links need cmd+click, all test runs share one "tests" tab, just recipes only parsed (just not installed)
 - Phase 10 done: jump labels on gs (s stays substitute), tag and argument objects text based, blockwise paste treated charwise, uppercase marks per editor, :e only existing files
 
+## Phase 11: Multi window and multi root (current)
+
+A window holds a **workspace** of one or more root folders (or none). Root resolution (which root owns a path, nested roots, dedup by canonical path) and workspace file parsing in gpui free code, unit tested
+
+1. **Workspace model**: `roots: Vec<PathBuf>` per window replaces the single root everywhere (files tree, watcher, git models, search index, find in files, tasks, LSP server roots, terminals default cwd, `neu` routing, titlebar, session). Helper `root_for(path)` picks the deepest root containing a path; files outside every root still open as today
+2. **Adding folders**: "Add folder to workspace" (command palette, sidebar header button, Finder drop of a folder on the tree with a choice "add to workspace"), "Remove folder from workspace" (root row context menu); `neu --add <dir>` from a terminal adds to that window's workspace, `neu <dir>` keeps opening/focusing a window for that dir
+3. **Files tree**: each root is a collapsible top level node with its name, branch pill and git status, reorderable by drag; follow active file works across roots; per root hide ignored state
+4. **Git**: one git model per root that is a repo (or inside one, dedup by repo workdir); git panel groups changes by repo with a header per repo (commit box per repo, active repo chosen by the focused file or by clicking the header); status bar branch shows the repo of the focused file; history and branch picker act on the active repo
+5. **Search and tasks**: cmd+p searches all roots (root name shown as a prefix when more than one), find in files searches all roots with a root filter chip, tasks detected per root (badge with root name), tests tab grouped by root
+6. **LSP**: servers keyed by (language, root) as today but with roots from the workspace; add `workspaceFolders` support for servers that announce it (one server for several roots with `workspace/didChangeWorkspaceFolders` when roots are added/removed), else one server per root
+7. **Workspace files**: `File > Save workspace as…` writes `<name>.neutronium-workspace` (TOML: `folders = [{ path = "relative/or/absolute" }]`, optional `[settings]` overrides applied on top of config for that window); opening such a file (cmd+shift+o accepts it, `neutronium x.neutronium-workspace`, `neu`, Finder double click via Info.plist document type) opens a window with those roots; session keyed by the workspace file path, else by the sorted roots set
+8. **Multi window management**: cmd+n new window (already), cmd+shift+w close window (confirm dirty), cmd+` / cmd+shift+` cycle windows, Window menu lists open windows by title (workspace name or roots), titlebar shows workspace name or `root1 + 2`. App level registry of windows used by IPC (route to the window whose roots contain the path, else the most recent active), and by "Open recent" (cmd+alt+shift+o picker of recent folders and workspace files, persisted)
+9. **Restore all windows**: on quit save the list of open windows (workspace file or roots, bounds, fullscreen) in `state.json`; on launch without args reopen them all with their sessions; windows without roots are not restored. With args, open those and restore nothing else
+10. README section, palette entries, tests (root_for, workspace file round trip, IPC routing with two windows and multi root, restore of two windows)
+
+### Acceptance
+
+- two windows open, quit and relaunch restores both with their panes; a window with two roots shows both in the tree, git panel groups both repos, cmd+p and find in files cover both, rust-analyzer works in each
+- saving and reopening a workspace file restores its roots; `neu --add` adds a root; clippy clean, tests pass
+
 ## Phase 10: Vim mode
 
 Off by default: `vim_mode = true` in config, toggle in Settings and command palette, hot reloaded. All vim logic (mode state machine, key parser with counts/registers/operators/motions/text objects, ex command parser, mapping resolution) in a gpui free `vim` crate operating on the editor's buffer/selection model, heavily unit tested with "before|cursor / keys / after" style cases
