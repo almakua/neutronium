@@ -23,3 +23,80 @@ __neutronium_osc7() {
 autoload -Uz add-zsh-hook
 add-zsh-hook chpwd __neutronium_osc7
 __neutronium_osc7
+
+# prompt marks (OSC 133) so Neutronium can draw command blocks, the first hook runs before
+# the user's own ones to catch the exit code, the last one wraps whatever PS1 they built
+__neutronium_precmd_first() {
+  local code=$?
+  printf '\e]133;D;%s\a' "$code"
+  return $code
+}
+__neutronium_precmd_last() {
+  if [[ $PS1 != *$'\e]133;B'* ]]; then
+    PS1=$'%{\e]133;A\a%}'"$PS1"$'%{\e]133;B\a%}'
+  fi
+}
+__neutronium_preexec() {
+  printf '\e]133;C\a'
+}
+precmd_functions=(__neutronium_precmd_first $precmd_functions __neutronium_precmd_last)
+preexec_functions+=(__neutronium_preexec)
+
+# tiny history autosuggestion, only when the zsh-autosuggestions plugin is not around
+if [[ -o interactive ]] && (( ! $+functions[_zsh_autosuggest_start] )); then
+  __neutronium_ghost=
+  __neutronium_clear_ghost() {
+    if [[ -n $__neutronium_ghost ]]; then
+      region_highlight=("${(@)region_highlight:#$__neutronium_ghost}")
+      __neutronium_ghost=
+    fi
+    POSTDISPLAY=
+  }
+  __neutronium_suggest() {
+    emulate -L zsh
+    __neutronium_clear_ghost
+    [[ -z $BUFFER || $CURSOR -ne ${#BUFFER} || $BUFFER == *$'\n'* ]] && return
+    local match=${history[(r)${(b)BUFFER}*]}
+    [[ -n $match && $match != $BUFFER ]] || return
+    POSTDISPLAY=${match#$BUFFER}
+    __neutronium_ghost="${#BUFFER} $(( ${#BUFFER} + ${#POSTDISPLAY} )) fg=8"
+    region_highlight+=("$__neutronium_ghost")
+  }
+  # right arrow and end of line take the suggestion when the cursor is at the end
+  __neutronium_forward() {
+    if [[ -n $POSTDISPLAY && $CURSOR -eq ${#BUFFER} ]]; then
+      BUFFER+=$POSTDISPLAY
+      CURSOR=${#BUFFER}
+      __neutronium_clear_ghost
+    else
+      zle .forward-char
+    fi
+  }
+  __neutronium_eol() {
+    if [[ -n $POSTDISPLAY && $CURSOR -eq ${#BUFFER} ]]; then
+      BUFFER+=$POSTDISPLAY
+      CURSOR=${#BUFFER}
+      __neutronium_clear_ghost
+    else
+      zle .end-of-line
+    fi
+  }
+  autoload -Uz add-zle-hook-widget
+  zle -N __neutronium_suggest
+  zle -N __neutronium_clear_ghost
+  zle -N __neutronium_forward
+  zle -N __neutronium_eol
+  add-zle-hook-widget line-pre-redraw __neutronium_suggest
+  add-zle-hook-widget line-finish __neutronium_clear_ghost
+  for __neutronium_km in emacs viins; do
+    for __neutronium_key in '^[[C' '^[OC'; do
+      [[ $(bindkey -M $__neutronium_km $__neutronium_key) == *' forward-char' ]] &&
+        bindkey -M $__neutronium_km $__neutronium_key __neutronium_forward
+    done
+    for __neutronium_key in '^E' '^[[F' '^[OF'; do
+      [[ $(bindkey -M $__neutronium_km $__neutronium_key) == *' end-of-line' ]] &&
+        bindkey -M $__neutronium_km $__neutronium_key __neutronium_eol
+    done
+  done
+  unset __neutronium_km __neutronium_key
+fi

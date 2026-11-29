@@ -17,7 +17,7 @@ use alacritty_terminal::{
     index::{Column, Line, Point, Side},
     selection::{Selection, SelectionType},
     sync::FairMutex,
-    term::{Config as TermConfig, Term, TermMode, cell::Flags, test::TermSize, viewport_to_point},
+    term::{Config as TermConfig, Term, TermMode, cell::Flags, test::TermSize},
     tty,
     vte::ansi::Rgb,
 };
@@ -34,6 +34,7 @@ use theme::{Config, Theme};
 use workspace::{Item, ItemStatus};
 
 use crate::{
+    blockview::BlockView,
     color::indexed_rgb,
     keys::{Mods, encode_key, paste_bytes},
     links::{LinkKind, link_at},
@@ -134,7 +135,7 @@ pub struct Terminal {
     id: u64,
     pub(crate) term: Arc<FairMutex<Term<Proxy>>>,
     sender: EventLoopSender,
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     pid: i32,
     master_fd: i32,
     // program name of the shell, shown in the pane header
@@ -165,6 +166,14 @@ pub struct Terminal {
     pub(crate) marked: Option<String>,
     pub(crate) find: Option<FindState>,
     pub(crate) subscriptions: Vec<Subscription>,
+    // command blocks drawn from the shell integration marks
+    pub(crate) bv: BlockView,
+    // bumped whenever the grid may have changed
+    pub(crate) grid_version: u64,
+    // name of the command a block is running, for the tile
+    pub(crate) running_command: Option<String>,
+    // window position of the cursor cell, for the input method
+    pub(crate) caret_px: Option<GpuiPoint<Pixels>>,
     _events: Task<()>,
 }
 
@@ -416,6 +425,10 @@ impl Terminal {
                 marked: None,
                 find: None,
                 subscriptions: Vec::new(),
+                bv: BlockView::default(),
+                grid_version: 0,
+                running_command: None,
+                caret_px: None,
                 _events: events,
             }
         }))
@@ -444,6 +457,9 @@ impl Terminal {
         self.exited = false;
         self.find = None;
         self.hover = None;
+        self.bv = BlockView::default();
+        self.running_command = None;
+        self.mark_grid_dirty();
         self.task = Some(TaskInfo {
             spec,
             status: ItemStatus::Running,
@@ -542,6 +558,8 @@ impl Terminal {
             }
             term.selection = None;
         }
+        self.bv.scroll = 0;
+        self.bv.last_key = std::time::Instant::now();
         self.write(bytes);
         cx.notify();
     }
@@ -558,11 +576,18 @@ impl Terminal {
     // resizes the grid and the pty when the view changed size
     pub(crate) fn resize_to(&mut self, bounds: Bounds<Pixels>) {
         self.bounds = bounds;
-        let cols = ((bounds.size.width / self.cell_w) as usize).max(2);
-        let rows = ((bounds.size.height / self.line_h) as usize).max(1);
+        let (cols, rows) = if self.blocks_active() {
+            self.block_grid(bounds)
+        } else {
+            (
+                ((bounds.size.width / self.cell_w) as usize).max(2),
+                ((bounds.size.height / self.line_h) as usize).max(1),
+            )
+        };
         if (cols, rows) == self.grid_size {
             return;
         }
+        self.mark_grid_dirty();
         self.grid_size = (cols, rows);
         self.term.lock().resize(TermSize::new(cols, rows));
         let _ = self.sender.send(Msg::Resize(self.window_size()));
@@ -576,6 +601,8 @@ impl Terminal {
                 Event::Wakeup => {
                     self.shared.wake_handled();
                     redraw = true;
+                    self.mark_grid_dirty();
+                    self.refresh_blocks();
                     if let Some(cwd) = self.shared.cwd.lock().unwrap().take() {
                         self.cwd = cwd;
                     }
@@ -658,12 +685,20 @@ impl Terminal {
     // scrolling and clipboard
 
     fn scroll(&mut self, scroll: Scroll, cx: &mut Context<Self>) {
-        self.term.lock().scroll_display(scroll);
+        if self.bv.drawn {
+            self.block_scroll(scroll);
+        } else {
+            self.term.lock().scroll_display(scroll);
+        }
         cx.notify();
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
-        let text = self.term.lock().selection_to_string();
+        let text = if self.bv.drawn {
+            self.block_selection_text()
+        } else {
+            self.term.lock().selection_to_string()
+        };
         if let Some(text) = text.filter(|t| !t.is_empty()) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
@@ -683,7 +718,13 @@ impl Terminal {
             let mut term = self.term.lock();
             term.grid_mut().clear_history();
             term.selection = None;
+            if self.bv.drawn {
+                let rows = term.screen_lines() as i32;
+                term.grid_mut().reset_region(Line(0)..Line(rows));
+            }
         }
+        self.bv.scroll = 0;
+        self.mark_grid_dirty();
         self.write(&b"\x0c"[..]);
         cx.notify();
     }
@@ -726,6 +767,18 @@ impl Terminal {
             };
             if let Some(scroll) = scroll {
                 self.scroll(scroll, cx);
+                cx.stop_propagation();
+                return;
+            }
+        }
+        if self.bv.drawn && mods.ctrl && !mods.alt && !mods.cmd && !mods.shift {
+            let editor_line = self
+                .prompt_text()
+                .is_some_and(|t| t.starts_with("nv ") || t.starts_with("neu "));
+            if editor_line && (ks.key == "t" || ks.key == "enter") {
+                // open as a tile appends the flag, bonding is the default
+                let bytes: &'static [u8] = if ks.key == "t" { b" -t\r" } else { b"\r" };
+                self.send_input(bytes.to_vec(), cx);
                 cx.stop_propagation();
                 return;
             }
@@ -816,20 +869,19 @@ impl Terminal {
             }
             return;
         }
+        let Some((point, side)) = self.grid_point_at(event.position) else {
+            return;
+        };
         let mut term = self.term.lock();
-        let point = viewport_to_point(
-            term.grid().display_offset(),
-            Point::new(cell.1, Column(cell.0)),
-        );
         match term.selection.as_mut() {
-            Some(selection) if event.modifiers.shift => selection.update(point, cell.2),
+            Some(selection) if event.modifiers.shift => selection.update(point, side),
             _ => {
                 let ty = match event.click_count {
                     1 => SelectionType::Simple,
                     2 => SelectionType::Semantic,
                     _ => SelectionType::Lines,
                 };
-                term.selection = Some(Selection::new(ty, point, cell.2));
+                term.selection = Some(Selection::new(ty, point, side));
             }
         }
         drop(term);
@@ -877,18 +929,24 @@ impl Terminal {
         let pos = event.position;
         let top = self.bounds.origin.y;
         let bottom = top + self.bounds.size.height;
-        let mut term = self.term.lock();
-        if pos.y < top {
-            let lines = 1 + ((top - pos.y) / self.line_h) as i32;
-            term.scroll_display(Scroll::Delta(lines));
+        let delta = if pos.y < top {
+            1 + ((top - pos.y) / self.line_h) as i32
         } else if pos.y > bottom {
-            let lines = 1 + ((pos.y - bottom) / self.line_h) as i32;
-            term.scroll_display(Scroll::Delta(-lines));
+            -(1 + ((pos.y - bottom) / self.line_h) as i32)
+        } else {
+            0
+        };
+        if delta != 0 {
+            if self.bv.drawn {
+                self.block_scroll(Scroll::Delta(delta));
+            } else {
+                self.term.lock().scroll_display(Scroll::Delta(delta));
+            }
         }
-        drop(term);
-        let (col, row, side) = self.cell_at(pos);
+        let Some((point, side)) = self.grid_point_at(pos) else {
+            return;
+        };
         let mut term = self.term.lock();
-        let point = viewport_to_point(term.grid().display_offset(), Point::new(row, Column(col)));
         if let Some(selection) = term.selection.as_mut() {
             selection.update(point, side);
         }
@@ -1019,8 +1077,8 @@ impl Terminal {
     }
 
     fn link_under(&self, position: GpuiPoint<Pixels>) -> Option<Hover> {
-        let (col, row, _) = self.cell_at(position);
-        let line = row as i32 - self.term.lock().grid().display_offset() as i32;
+        let (point, _) = self.grid_point_at(position)?;
+        let (line, col) = (point.line.0, point.column.0);
         let (text, cols) = self.row_text(Line(line));
         let at = cols.partition_point(|&c| c <= col).checked_sub(1)?;
         let task = self.task.as_ref().and_then(|t| {
@@ -1196,7 +1254,11 @@ impl Terminal {
         };
         find.current = ix;
         if let Some((start, _)) = ix.map(|i| find.matches[i]) {
-            self.term.lock().scroll_to_point(start);
+            if self.bv.drawn {
+                self.block_scroll_to_line(start.line.0);
+            } else {
+                self.term.lock().scroll_to_point(start);
+            }
         }
         cx.notify();
     }
@@ -1379,6 +1441,7 @@ impl Item for Terminal {
             pid: self.pid,
             cols: self.grid_size.0,
             rows: self.grid_size.1,
+            command: self.running_command.clone(),
         })
     }
 

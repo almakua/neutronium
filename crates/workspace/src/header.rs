@@ -135,6 +135,7 @@ mod tests {
             pid: 48213,
             cols: 212,
             rows: 47,
+            command: None,
         };
         assert_eq!(pty_label(&info), "pid 48213 \u{b7} 212\u{d7}47");
     }

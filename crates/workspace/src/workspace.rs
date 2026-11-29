@@ -105,6 +105,8 @@ pub struct StripTile {
     pub name: String,
     pub dirty: bool,
     pub running: bool,
+    // the command a terminal runs, shown instead of the shell name meanwhile
+    pub command: Option<String>,
     pub preview: bool,
     pub disk: DiskState,
     pub status: Option<crate::ItemStatus>,
@@ -862,10 +864,12 @@ impl Workspace {
                 let view_key = handle.view_key(cx);
                 let path = handle.path(cx);
                 let kind = tiles::tile_kind(terminal, view_key.as_deref(), path.as_deref());
-                let name = match handle.pty_info(cx) {
-                    Some(info) if view_key.is_none() => info.shell,
+                let pty = handle.pty_info(cx);
+                let name = match &pty {
+                    Some(info) if view_key.is_none() => info.shell.clone(),
                     _ => handle.title(cx).to_string(),
                 };
+                let command = pty.and_then(|info| info.command);
                 let status = handle.status(cx);
                 Some(StripTile {
                     item: handle.item_id(),
@@ -884,7 +888,9 @@ impl Workspace {
                     dirty: handle.is_dirty(cx),
                     running: terminal
                         && (status == Some(crate::ItemStatus::Running)
+                            || command.is_some()
                             || handle.busy_reason(cx).is_some()),
+                    command,
                     preview: state.preview == Some(slot.ix),
                     disk: handle.disk_state(cx),
                     status,
@@ -900,6 +906,9 @@ impl Workspace {
         let symbols = tiles::assign_symbols(&names);
         for (tile, symbol) in tiles.iter_mut().zip(symbols) {
             tile.symbol = symbol;
+            if let Some(command) = tile.command.clone() {
+                tile.name = command;
+            }
         }
         tiles
     }

@@ -149,6 +149,7 @@ pub struct Theme {
     pub crust: Hsla,
     pub mantle: Hsla,
     pub surface0: Hsla,
+    pub surface1: Hsla,
     pub surface2: Hsla,
     // secondary and muted text, overlay2 and overlay1 in Catppuccin
     pub subtle_fg: Hsla,
@@ -368,6 +369,7 @@ impl Theme {
             "crust" => &mut self.crust,
             "mantle" => &mut self.mantle,
             "surface0" => &mut self.surface0,
+            "surface1" => &mut self.surface1,
             "surface2" => &mut self.surface2,
             "subtle_fg" => &mut self.subtle_fg,
             "faint_fg" => &mut self.faint_fg,
@@ -436,6 +438,7 @@ impl Theme {
             crust: c(p.crust),
             mantle: c(p.mantle),
             surface0: c(p.surface0),
+            surface1: c(p.surface1),
             surface2: c(p.surface2),
             subtle_fg: c(p.overlay2),
             faint_fg: c(p.overlay1),
@@ -529,6 +532,7 @@ impl Theme {
             crust: BLANK,
             mantle: BLANK,
             surface0: BLANK,
+            surface1: BLANK,
             surface2: BLANK,
             subtle_fg: BLANK,
             faint_fg: BLANK,
@@ -613,6 +617,7 @@ impl Theme {
             crust: BLANK,
             mantle: BLANK,
             surface0: BLANK,
+            surface1: BLANK,
             surface2: BLANK,
             subtle_fg: BLANK,
             faint_fg: BLANK,
@@ -682,6 +687,7 @@ struct Chrome {
     crust: Hsla,
     mantle: Hsla,
     surface0: Hsla,
+    surface1: Hsla,
     surface2: Hsla,
     subtle_fg: Hsla,
     faint_fg: Hsla,
@@ -693,7 +699,7 @@ struct Chrome {
 fn derived_from(slot: &str) -> &'static [&'static str] {
     match slot {
         "crust" | "mantle" => &["panel_bg", "bg"],
-        "surface0" | "surface2" => &["bg", "fg"],
+        "surface0" | "surface1" | "surface2" => &["bg", "fg"],
         "subtle_fg" | "faint_fg" => &["muted_fg", "fg"],
         "prompt" | "bond" | "focus" => &["accent"],
         "tile_accents" => &[
@@ -721,6 +727,7 @@ impl Theme {
             crust: mix(self.panel_bg, black, if dark { 0.3 } else { 0.04 }),
             mantle: self.panel_bg,
             surface0: mix(self.bg, self.fg, 0.12),
+            surface1: mix(self.bg, self.fg, 0.2),
             surface2: mix(self.bg, self.fg, 0.3),
             subtle_fg: mix(self.muted_fg, self.fg, 0.5),
             faint_fg: faint,
@@ -750,6 +757,7 @@ impl Chrome {
         set(&mut theme.crust, "crust", self.crust);
         set(&mut theme.mantle, "mantle", self.mantle);
         set(&mut theme.surface0, "surface0", self.surface0);
+        set(&mut theme.surface1, "surface1", self.surface1);
         set(&mut theme.surface2, "surface2", self.surface2);
         set(&mut theme.subtle_fg, "subtle_fg", self.subtle_fg);
         set(&mut theme.faint_fg, "faint_fg", self.faint_fg);

@@ -33,6 +33,8 @@ pub struct PtyInfo {
     pub pid: i32,
     pub cols: usize,
     pub rows: usize,
+    // short name of the command a block is running, like `watch` for `cargo watch`
+    pub command: Option<String>,
 }
 
 // something a pane can show, rendered through gpui `Render`

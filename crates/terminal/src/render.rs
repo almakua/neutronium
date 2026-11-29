@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use alacritty_terminal::{
     grid::Dimensions,
-    index::Point,
+    index::{Column, Line, Point},
     term::{TermMode, cell::Flags},
     vte::ansi::{Color, CursorShape, NamedColor},
 };
@@ -13,9 +13,10 @@ use gpui::{
     StatefulInteractiveElement, StrikethroughStyle, Styled, TextRun, UTF16Selection,
     UnderlineStyle, Window, canvas, div, fill, font, point, prelude::*, px, size,
 };
-use theme::{Config, Theme};
+use theme::{Config, Theme, mix};
 
 use crate::{
+    blockview::{Deco, RowSpec, Scene, Tone},
     color::indexed_rgb,
     terminal::{Hover, Terminal},
 };
@@ -40,6 +41,8 @@ pub(crate) struct Frame {
     hitbox: Hitbox,
     font_size: Pixels,
     line_h: Pixels,
+    back: Vec<Deco>,
+    front: Vec<Deco>,
     backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
     overlays: Vec<(Bounds<Pixels>, Hsla)>,
     segments: Vec<Segment>,
@@ -59,7 +62,7 @@ impl Palette<'_> {
         gpui::rgb((u32::from(rgb.r) << 16) | (u32::from(rgb.g) << 8) | u32::from(rgb.b)).into()
     }
 
-    fn resolve(&self, color: Color) -> Hsla {
+    fn resolve(&self, color: Color, default_fg: Hsla) -> Hsla {
         match color {
             Color::Spec(rgb) => Self::rgb(rgb),
             Color::Indexed(i) => {
@@ -78,8 +81,8 @@ impl Palette<'_> {
                     return Self::rgb(rgb);
                 }
                 match name {
-                    NamedColor::Foreground | NamedColor::BrightForeground => self.theme.fg,
-                    NamedColor::DimForeground => self.theme.fg.opacity(0.7),
+                    NamedColor::Foreground | NamedColor::BrightForeground => default_fg,
+                    NamedColor::DimForeground => default_fg.opacity(0.7),
                     NamedColor::Background => self.theme.crust,
                     NamedColor::Cursor => self.theme.cursor,
                     _ if index < 16 => self.theme.ansi[index],
@@ -95,7 +98,9 @@ impl Palette<'_> {
 
 // builds one row of segments and background runs
 struct RowBuilder {
-    row: usize,
+    y: Pixels,
+    x0: Pixels,
+    from_col: usize,
     open: Option<OpenSegment>,
     pending_blanks: usize,
     background: Option<(usize, Hsla, usize)>,
@@ -109,9 +114,11 @@ struct OpenSegment {
 }
 
 impl RowBuilder {
-    fn new(row: usize) -> Self {
+    fn new(spec: &RowSpec) -> Self {
         Self {
-            row,
+            y: spec.y,
+            x0: spec.x0,
+            from_col: spec.from_col,
             open: None,
             pending_blanks: 0,
             background: None,
@@ -119,8 +126,13 @@ impl RowBuilder {
     }
 }
 
+impl RowBuilder {
+    fn cell_origin(&self, col: usize, cell_w: Pixels) -> GpuiPoint<Pixels> {
+        point(self.x0 + cell_w * (col - self.from_col) as f32, self.y)
+    }
+}
+
 struct FrameBuilder {
-    origin: GpuiPoint<Pixels>,
     cell_w: Pixels,
     line_h: Pixels,
     fonts: [Font; 4],
@@ -129,17 +141,10 @@ struct FrameBuilder {
 }
 
 impl FrameBuilder {
-    fn cell_origin(&self, row: usize, col: usize) -> GpuiPoint<Pixels> {
-        point(
-            self.origin.x + self.cell_w * col as f32,
-            self.origin.y + self.line_h * row as f32,
-        )
-    }
-
     fn flush_background(&mut self, row: &mut RowBuilder) {
         if let Some((start, color, cols)) = row.background.take() {
             let bounds = Bounds::new(
-                self.cell_origin(row.row, start),
+                row.cell_origin(start, self.cell_w),
                 size(self.cell_w * cols as f32, self.line_h),
             );
             self.backgrounds.push((bounds, color));
@@ -150,7 +155,7 @@ impl FrameBuilder {
         row.pending_blanks = 0;
         if let Some(open) = row.open.take() {
             self.segments.push(Segment {
-                origin: self.cell_origin(row.row, open.start),
+                origin: row.cell_origin(open.start, self.cell_w),
                 text: open.text.into(),
                 runs: open.runs,
                 advance: wide_advance.unwrap_or(self.cell_w),
@@ -197,7 +202,10 @@ impl Terminal {
         window: &Window,
     ) -> Frame {
         let focused = self.focus_handle.is_focused(window) && window.is_window_active();
-        let term = self.term.lock();
+        self.refresh_blocks();
+        let blocks = self.blocks_active();
+        let term_arc = self.term.clone();
+        let term = term_arc.lock();
         let content = term.renderable_content();
         let palette = Palette {
             theme,
@@ -207,176 +215,212 @@ impl Terminal {
         let offset = content.display_offset as i32;
         let cursor_point = content.cursor.point;
         let cursor_shape = content.cursor.shape;
-        let block_cursor = focused && cursor_shape == CursorShape::Block;
+
+        // the rows on screen: block view builds its own, the plain grid shows the viewport
+        let mut scene = if blocks {
+            self.block_scene(bounds, theme, focused, cursor_point)
+        } else {
+            self.bv.anim_every = None;
+            Scene {
+                specs: (0..rows)
+                    .map(|r| RowSpec {
+                        y: bounds.origin.y + self.line_h * r as f32,
+                        x0: bounds.origin.x,
+                        line: r as i32 - offset,
+                        from_col: 0,
+                        tone: Tone::Plain,
+                    })
+                    .collect(),
+                back: Vec::new(),
+                front: Vec::new(),
+                caret: None,
+            }
+        };
+        let specs = std::mem::take(&mut scene.specs);
+        let has_prompt = blocks
+            && self
+                .bv
+                .cache
+                .as_ref()
+                .is_some_and(|c| c.layout.prompt.is_some());
+        let block_cursor = if has_prompt {
+            scene.caret.is_some()
+        } else {
+            focused && cursor_shape == CursorShape::Block
+        };
+        let cursor_color = if has_prompt {
+            theme.prompt
+        } else {
+            theme.cursor
+        };
         let task_links = self.task_underlines(&term, offset, rows);
+        let subdued = mix(theme.subtle_fg, theme.fg, 0.35);
 
         let mut builder = FrameBuilder {
-            origin: bounds.origin,
             cell_w: self.cell_w,
             line_h: self.line_h,
             fonts: self.fonts(),
             backgrounds: Vec::new(),
             segments: Vec::new(),
         };
-        let mut row: Option<RowBuilder> = None;
         let mut cursor_cells = 1;
 
-        for cell in content.display_iter {
-            let flags = cell.flags;
-            if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
-                continue;
-            }
-            let line = cell.point.line.0;
-            let col = cell.point.column.0;
-            let row_ix = (line + offset) as usize;
-            if row.as_ref().is_none_or(|r| r.row != row_ix) {
-                if let Some(mut done) = row.take() {
-                    builder.flush_background(&mut done);
-                    builder.flush_segment(&mut done, None);
-                }
-                row = Some(RowBuilder::new(row_ix));
-            }
-            let r = row.as_mut().unwrap();
-
-            let wide = flags.contains(Flags::WIDE_CHAR);
-            let width = if wide { 2 } else { 1 };
-            let at_cursor = cell.point == cursor_point;
-            if at_cursor && wide {
-                cursor_cells = 2;
-            }
-
-            let mut fg = palette.resolve(cell.fg);
-            let mut bg =
-                (cell.bg != Color::Named(NamedColor::Background)).then(|| palette.resolve(cell.bg));
-            if flags.contains(Flags::INVERSE) {
-                let old_fg = fg;
-                fg = bg.unwrap_or(theme.crust);
-                bg = Some(old_fg);
-            }
-            if at_cursor && block_cursor {
-                fg = theme.crust;
-                bg = Some(theme.cursor);
-            }
-            if flags.contains(Flags::HIDDEN) {
-                fg = bg.unwrap_or(theme.crust);
-            }
-            if flags.contains(Flags::DIM) {
-                fg = fg.opacity(0.7);
-            }
-
-            // background runs
-            match (bg, r.background) {
-                (Some(color), Some((start, run_color, len))) if run_color == color => {
-                    r.background = Some((start, color, len + width));
-                    let _ = start;
-                }
-                (Some(color), _) => {
-                    builder.flush_background(r);
-                    r.background = Some((col, color, width));
-                }
-                (None, _) => builder.flush_background(r),
-            }
-
-            // text
-            let linked = self
-                .hover
-                .as_ref()
-                .is_some_and(|h: &Hover| h.line == line && h.cols.contains(&col))
-                || task_links
-                    .iter()
-                    .any(|(l, cols)| *l == line && cols.contains(&col));
-            let underline = linked || flags.intersects(Flags::ALL_UNDERLINES);
-            let strike = flags.contains(Flags::STRIKEOUT);
-            let ch = if cell.c.is_control() { ' ' } else { cell.c };
-            let zero = cell.zerowidth().unwrap_or_default();
-            let blank = ch == ' ' && !underline && !strike && zero.is_empty();
-            if blank {
-                if r.open.is_some() {
-                    r.pending_blanks += 1;
-                }
-                continue;
-            }
-            let font_ix = usize::from(flags.contains(Flags::BOLD))
-                + 2 * usize::from(flags.contains(Flags::ITALIC));
-            let style = (font_ix, fg, underline, strike);
-            let run_font = builder.fonts[font_ix].clone();
-            let run_for = |len: usize| TextRun {
-                len,
-                font: run_font.clone(),
-                color: fg,
-                background_color: None,
-                underline: underline.then(|| UnderlineStyle {
-                    thickness: px(1.),
-                    color: Some(if linked { theme.accent } else { fg }),
-                    wavy: false,
-                }),
-                strikethrough: strike.then(|| StrikethroughStyle {
-                    thickness: px(1.),
-                    color: Some(fg),
-                }),
+        for spec in &specs {
+            let default_fg = match spec.tone {
+                Tone::Output => subdued,
+                _ => theme.fg,
             };
-            if wide {
-                builder.flush_segment(r, None);
-                let mut text = String::from(ch);
-                text.extend(zero);
-                let len = text.len();
-                builder.segments.push(Segment {
-                    origin: builder.cell_origin(r.row, col),
-                    text: text.into(),
-                    runs: vec![run_for(len)],
-                    advance: builder.cell_w * 2.,
+            let grid_row = &term.grid()[Line(spec.line)];
+            let line = spec.line;
+            let mut r = RowBuilder::new(spec);
+            for col in spec.from_col..cols {
+                let cell = &grid_row[Column(col)];
+                let flags = cell.flags;
+                if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                    continue;
+                }
+
+                let wide = flags.contains(Flags::WIDE_CHAR);
+                let width = if wide { 2 } else { 1 };
+                let at_cursor = Point::new(Line(line), Column(col)) == cursor_point;
+                if at_cursor && wide {
+                    cursor_cells = 2;
+                }
+
+                let mut fg = palette.resolve(cell.fg, default_fg);
+                let mut bg = (cell.bg != Color::Named(NamedColor::Background))
+                    .then(|| palette.resolve(cell.bg, default_fg));
+                if flags.contains(Flags::INVERSE) {
+                    let old_fg = fg;
+                    fg = bg.unwrap_or(theme.crust);
+                    bg = Some(old_fg);
+                }
+                if at_cursor && block_cursor {
+                    fg = theme.crust;
+                    bg = Some(cursor_color);
+                }
+                if flags.contains(Flags::HIDDEN) {
+                    fg = bg.unwrap_or(theme.crust);
+                }
+                if flags.contains(Flags::DIM) {
+                    fg = fg.opacity(0.7);
+                }
+
+                // background runs
+                match (bg, r.background) {
+                    (Some(color), Some((start, run_color, len))) if run_color == color => {
+                        r.background = Some((start, color, len + width));
+                    }
+                    (Some(color), _) => {
+                        builder.flush_background(&mut r);
+                        r.background = Some((col, color, width));
+                    }
+                    (None, _) => builder.flush_background(&mut r),
+                }
+
+                // text
+                let linked = self
+                    .hover
+                    .as_ref()
+                    .is_some_and(|h: &Hover| h.line == line && h.cols.contains(&col))
+                    || task_links
+                        .iter()
+                        .any(|(l, cols)| *l == line && cols.contains(&col));
+                let underline = linked || flags.intersects(Flags::ALL_UNDERLINES);
+                let strike = flags.contains(Flags::STRIKEOUT);
+                let ch = if cell.c.is_control() { ' ' } else { cell.c };
+                let zero = cell.zerowidth().unwrap_or_default();
+                let blank = ch == ' ' && !underline && !strike && zero.is_empty();
+                if blank {
+                    if r.open.is_some() {
+                        r.pending_blanks += 1;
+                    }
+                    continue;
+                }
+                let font_ix = usize::from(flags.contains(Flags::BOLD))
+                    + 2 * usize::from(flags.contains(Flags::ITALIC));
+                let style = (font_ix, fg, underline, strike);
+                let run_font = builder.fonts[font_ix].clone();
+                let run_for = |len: usize| TextRun {
+                    len,
+                    font: run_font.clone(),
+                    color: fg,
+                    background_color: None,
+                    underline: underline.then(|| UnderlineStyle {
+                        thickness: px(1.),
+                        color: Some(if linked { theme.accent } else { fg }),
+                        wavy: false,
+                    }),
+                    strikethrough: strike.then(|| StrikethroughStyle {
+                        thickness: px(1.),
+                        color: Some(fg),
+                    }),
+                };
+                if wide {
+                    builder.flush_segment(&mut r, None);
+                    let mut text = String::from(ch);
+                    text.extend(zero);
+                    let len = text.len();
+                    builder.segments.push(Segment {
+                        origin: r.cell_origin(col, builder.cell_w),
+                        text: text.into(),
+                        runs: vec![run_for(len)],
+                        advance: builder.cell_w * 2.,
+                    });
+                    continue;
+                }
+                let open = r.open.get_or_insert_with(|| OpenSegment {
+                    start: col,
+                    text: String::new(),
+                    runs: Vec::new(),
+                    style,
                 });
-                continue;
+                // deferred blanks join the segment with the style of what follows
+                let mut added = r.pending_blanks
+                    + ch.len_utf8()
+                    + zero.iter().map(|c| c.len_utf8()).sum::<usize>();
+                open.text.extend(std::iter::repeat_n(' ', r.pending_blanks));
+                r.pending_blanks = 0;
+                open.text.push(ch);
+                open.text.extend(zero);
+                if open.style == style
+                    && let Some(last) = open.runs.last_mut()
+                {
+                    last.len += added;
+                    added = 0;
+                }
+                if added > 0 {
+                    open.runs.push(run_for(added));
+                    open.style = style;
+                }
             }
-            let open = r.open.get_or_insert_with(|| OpenSegment {
-                start: col,
-                text: String::new(),
-                runs: Vec::new(),
-                style,
-            });
-            // deferred blanks join the segment with the style of what follows
-            let mut added =
-                r.pending_blanks + ch.len_utf8() + zero.iter().map(|c| c.len_utf8()).sum::<usize>();
-            open.text.extend(std::iter::repeat_n(' ', r.pending_blanks));
-            r.pending_blanks = 0;
-            open.text.push(ch);
-            open.text.extend(zero);
-            if open.style == style
-                && let Some(last) = open.runs.last_mut()
-            {
-                last.len += added;
-                added = 0;
-            }
-            if added > 0 {
-                open.runs.push(run_for(added));
-                open.style = style;
-            }
-        }
-        if let Some(mut done) = row.take() {
-            builder.flush_background(&mut done);
-            builder.flush_segment(&mut done, None);
+            builder.flush_background(&mut r);
+            builder.flush_segment(&mut r, None);
         }
 
-        // selection and search highlights
+        // selection and search highlights, row by row
         let mut overlays = Vec::new();
-        let span = |row: usize, from: usize, to: usize, color: Hsla| {
-            let origin = point(
-                bounds.origin.x + self.cell_w * from as f32,
-                bounds.origin.y + self.line_h * row as f32,
-            );
-            (
-                Bounds::new(
-                    origin,
-                    size(self.cell_w * (to - from + 1) as f32, self.line_h),
-                ),
-                color,
-            )
-        };
-        let visible_lines = -offset..(rows as i32 - offset);
-        let mut line_spans = |start: Point, end: Point, block: bool, color: Hsla| {
-            for line in
-                start.line.0.max(visible_lines.start)..=end.line.0.min(visible_lines.end - 1)
-            {
+        let cell_w = self.cell_w;
+        let line_h = self.line_h;
+        for spec in &specs {
+            let line = spec.line;
+            let mut add = |from: usize, to: usize, color: Hsla| {
+                let from = from.max(spec.from_col);
+                let to = to.min(cols - 1);
+                if from <= to {
+                    overlays.push((
+                        Bounds::new(
+                            point(spec.x0 + cell_w * (from - spec.from_col) as f32, spec.y),
+                            size(cell_w * (to - from + 1) as f32, line_h),
+                        ),
+                        color,
+                    ));
+                }
+            };
+            let mut on_line = |start: Point, end: Point, block: bool, color: Hsla| {
+                if line < start.line.0 || line > end.line.0 {
+                    return;
+                }
                 let (from, to) = if block {
                     (
                         start.column.0.min(end.column.0),
@@ -396,75 +440,72 @@ impl Terminal {
                         },
                     )
                 };
-                if from <= to {
-                    overlays.push(span(
-                        (line + offset) as usize,
-                        from,
-                        to.min(cols - 1),
-                        color,
-                    ));
+                add(from, to, color);
+            };
+            if let Some(find) = &self.find {
+                let first = find.matches.partition_point(|m| m.1.line.0 < line);
+                for (ix, (start, end)) in find.matches.iter().enumerate().skip(first) {
+                    if start.line.0 > line {
+                        break;
+                    }
+                    let color = if find.current == Some(ix) {
+                        theme.find_match_active
+                    } else {
+                        theme.find_match
+                    };
+                    on_line(*start, *end, false, color);
                 }
             }
-        };
-        if let Some(find) = &self.find {
-            let first = find
-                .matches
-                .partition_point(|m| m.1.line.0 < visible_lines.start);
-            for (ix, (start, end)) in find.matches.iter().enumerate().skip(first) {
-                if start.line.0 >= visible_lines.end {
-                    break;
-                }
-                let color = if find.current == Some(ix) {
-                    theme.find_match_active
-                } else {
-                    theme.find_match
-                };
-                line_spans(*start, *end, false, color);
+            if let Some(selection) = content.selection {
+                on_line(
+                    selection.start,
+                    selection.end,
+                    selection.is_block,
+                    theme.selection,
+                );
             }
-        }
-        if let Some(selection) = content.selection {
-            line_spans(
-                selection.start,
-                selection.end,
-                selection.is_block,
-                theme.selection,
-            );
         }
 
-        // cursor, a focused block is already drawn through the cell colors
-        let cursor_row = cursor_point.line.0 + offset;
-        let cursor = (cursor_shape != CursorShape::Hidden
-            && (0..rows as i32).contains(&cursor_row)
-            && !(block_cursor && self.marked.is_none()))
-        .then(|| {
-            let origin = builder.cell_origin(cursor_row as usize, cursor_point.column.0);
-            CursorMark {
-                bounds: Bounds::new(origin, size(self.cell_w * cursor_cells as f32, self.line_h)),
-                shape: if focused {
-                    cursor_shape
-                } else {
-                    CursorShape::HollowBlock
-                },
-            }
-        });
-        let marked = self
-            .marked
-            .clone()
-            .filter(|_| (0..rows as i32).contains(&cursor_row))
-            .map(|text| {
-                (
-                    builder.cell_origin(cursor_row as usize, cursor_point.column.0),
-                    SharedString::from(text),
-                    theme.fg,
+        // the row the cursor is on, if it is drawn
+        let cursor_origin = specs
+            .iter()
+            .find(|s| s.line == cursor_point.line.0 && cursor_point.column.0 >= s.from_col)
+            .map(|s| {
+                point(
+                    s.x0 + self.cell_w * (cursor_point.column.0 - s.from_col) as f32,
+                    s.y,
                 )
             });
+        // a focused block is already drawn through the cell colors
+        let cursor = (cursor_shape != CursorShape::Hidden
+            && !has_prompt
+            && !(block_cursor && self.marked.is_none()))
+        .then_some(cursor_origin)
+        .flatten()
+        .map(|origin| CursorMark {
+            bounds: Bounds::new(origin, size(self.cell_w * cursor_cells as f32, self.line_h)),
+            shape: if focused {
+                cursor_shape
+            } else {
+                CursorShape::HollowBlock
+            },
+        });
+        let marked = self.marked.clone().and_then(|text| {
+            cursor_origin.map(|origin| (origin, SharedString::from(text), theme.fg))
+        });
 
         let mode = content.mode;
+        drop(term);
+        self.caret_px = cursor_origin;
+        self.bv.specs = specs;
+        self.bv.drawn = blocks;
         Frame {
             bounds,
             hitbox,
             font_size: self.font_size,
             line_h: self.line_h,
+            back: scene.back,
+            front: scene.front,
             backgrounds: builder.backgrounds,
             overlays,
             segments: builder.segments,
@@ -572,14 +613,65 @@ impl Terminal {
     }
 }
 
-fn paint_frame(frame: Frame, theme: &Theme, window: &mut Window, cx: &mut gpui::App) {
+fn paint_deco(deco: Deco, frame: &Frame, window: &mut Window, cx: &mut gpui::App, family: &Font) {
+    match deco {
+        Deco::Quad(quad) => window.paint_quad(quad),
+        Deco::Shadow {
+            bounds,
+            radius,
+            shadows,
+        } => window.paint_shadows(bounds, radius.into(), &shadows),
+        Deco::Path(path, color) => window.paint_path(path, color),
+        Deco::Text {
+            origin,
+            text,
+            size,
+            color,
+            bold,
+            right,
+        } => {
+            let len = text.len();
+            let font = if bold {
+                family.clone().bold()
+            } else {
+                family.clone()
+            };
+            let run = TextRun {
+                len,
+                font,
+                color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let shaped = window.text_system().shape_line(text, size, &[run], None);
+            let origin = if right {
+                point(origin.x - shaped.width, origin.y)
+            } else {
+                origin
+            };
+            shaped.paint(origin, frame.line_h, window, cx).ok();
+        }
+    }
+}
+
+fn paint_frame(
+    mut frame: Frame,
+    theme: &Theme,
+    family: &Font,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    for deco in std::mem::take(&mut frame.back) {
+        paint_deco(deco, &frame, window, cx, family);
+    }
     for (bounds, color) in &frame.backgrounds {
         window.paint_quad(fill(*bounds, *color));
     }
     for (bounds, color) in &frame.overlays {
         window.paint_quad(fill(*bounds, *color));
     }
-    for segment in frame.segments {
+    for segment in std::mem::take(&mut frame.segments) {
         let shaped = window.text_system().shape_line(
             segment.text,
             frame.font_size,
@@ -588,7 +680,7 @@ fn paint_frame(frame: Frame, theme: &Theme, window: &mut Window, cx: &mut gpui::
         );
         shaped.paint(segment.origin, frame.line_h, window, cx).ok();
     }
-    if let Some(mark) = frame.cursor {
+    if let Some(mark) = frame.cursor.take() {
         let b = mark.bounds;
         match mark.shape {
             CursorShape::Beam => {
@@ -608,7 +700,7 @@ fn paint_frame(frame: Frame, theme: &Theme, window: &mut Window, cx: &mut gpui::
             _ => window.paint_quad(gpui::outline(b, theme.cursor, gpui::BorderStyle::Solid)),
         }
     }
-    if let Some((origin, text, color)) = frame.marked {
+    if let Some((origin, text, color)) = frame.marked.take() {
         let len = text.len();
         let run = TextRun {
             len,
@@ -630,6 +722,9 @@ fn paint_frame(frame: Frame, theme: &Theme, window: &mut Window, cx: &mut gpui::
             theme.mantle,
         ));
         shaped.paint(origin, frame.line_h, window, cx).ok();
+    }
+    for deco in std::mem::take(&mut frame.front) {
+        paint_deco(deco, &frame, window, cx, family);
     }
     let style = if frame.link {
         CursorStyle::PointingHand
@@ -667,6 +762,7 @@ impl Render for Terminal {
         let paint_entity = entity.clone();
         let handle = self.focus_handle.clone();
         let paint_theme = theme.clone();
+        let paint_family = theme::fonts::with_symbols(self.font_family.clone());
         let find_bar = self.render_find_bar(&theme, cx);
 
         let surface = canvas(
@@ -675,7 +771,14 @@ impl Render for Terminal {
                 entity.update(cx, |this, cx| {
                     this.resize_to(bounds);
                     let theme = cx.global::<Theme>().clone();
-                    this.build_frame(bounds, hitbox, &theme, window)
+                    let command = this.running_command.clone();
+                    let frame = this.build_frame(bounds, hitbox, &theme, window);
+                    // the tile reads the running command, animations start once a frame asks
+                    if command != this.running_command {
+                        cx.notify();
+                    }
+                    this.drive_animation(cx);
+                    frame
                 })
             },
             move |bounds, frame, window, cx| {
@@ -697,12 +800,19 @@ impl Render for Terminal {
                     }
                 });
                 debug_assert!(frame.bounds == bounds);
-                paint_frame(frame, &paint_theme, window, cx);
+                paint_frame(frame, &paint_theme, &paint_family, window, cx);
             },
         )
         .absolute()
         .size_full();
 
+        // block view paints edge to edge, the plain grid keeps a small margin
+        let (inset_top, inset_left) = if self.bv.drawn {
+            (px(0.), px(0.))
+        } else {
+            (px(4.), px(8.))
+        };
+        self.drive_animation(cx);
         let area = div()
             .key_context("Terminal")
             .track_focus(&self.focus_handle)
@@ -745,8 +855,8 @@ impl Render for Terminal {
             .child(
                 div()
                     .absolute()
-                    .top(px(4.))
-                    .left(px(8.))
+                    .top(inset_top)
+                    .left(inset_left)
                     .right(px(0.))
                     .bottom(px(0.))
                     .child(surface),
@@ -827,11 +937,13 @@ impl EntityInputHandler for Terminal {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let (col, row) = self.cursor_cell();
-        let origin = point(
-            self.bounds.origin.x + self.cell_w * col as f32,
-            self.bounds.origin.y + self.line_h * row as f32,
-        );
+        let origin = self.caret_px.unwrap_or_else(|| {
+            let (col, row) = self.cursor_cell();
+            point(
+                self.bounds.origin.x + self.cell_w * col as f32,
+                self.bounds.origin.y + self.line_h * row as f32,
+            )
+        });
         Some(Bounds::new(
             origin,
             Size {

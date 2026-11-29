@@ -1,8 +1,10 @@
+mod blocks;
+mod blockview;
 mod color;
 mod keys;
 mod links;
 mod mouse;
-mod osc7;
+mod osc;
 mod pty;
 mod render;
 mod search;

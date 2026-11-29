@@ -1,11 +1,13 @@
 use std::{
+    collections::HashMap,
     fs::File,
     io::{self, Read},
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::Instant,
 };
 
 use alacritty_terminal::{
@@ -15,19 +17,92 @@ use alacritty_terminal::{
 use futures::channel::mpsc::UnboundedSender;
 use polling::{Event as PollEvent, PollMode, Poller};
 
-use crate::osc7::Osc7Scanner;
+use crate::{
+    blocks::{MarkInfo, MarkKind},
+    osc::{Event as OscEvent, OscFilter},
+};
+
+// commands whose marks stay in the table, older ones are pruned
+const KEEP_MARKS: u32 = 4096;
 
 // state written by the pty thread and read by the view
-#[derive(Default)]
 pub struct Shared {
     pub cwd: Mutex<Option<PathBuf>>,
+    // what the shell integration told about every command, by mark id
+    pub marks: Mutex<HashMap<u32, MarkInfo>>,
+    // a prompt mark was seen, the shell has the integration
+    pub integrated: AtomicBool,
+    // grows with every mark, tells the view to look at the grid again
+    pub mark_seq: AtomicU64,
+    epoch: Instant,
     // a wakeup is already queued for the view
     wake_pending: AtomicBool,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            cwd: Mutex::new(None),
+            marks: Mutex::new(HashMap::new()),
+            integrated: AtomicBool::new(false),
+            mark_seq: AtomicU64::new(0),
+            epoch: Instant::now(),
+            wake_pending: AtomicBool::new(false),
+        }
+    }
 }
 
 impl Shared {
     pub fn wake_handled(&self) {
         self.wake_pending.store(false, Ordering::SeqCst);
+    }
+
+    pub fn now_ms(&self) -> u64 {
+        self.epoch.elapsed().as_millis() as u64
+    }
+
+    pub fn mark_info(&self, id: u32) -> Option<MarkInfo> {
+        self.marks.lock().unwrap().get(&id).cloned()
+    }
+
+    fn apply(&self, event: OscEvent, last_cwd: &mut Option<PathBuf>) {
+        let now = self.now_ms();
+        match event {
+            OscEvent::Cwd(path) => {
+                *last_cwd = Some(path.clone());
+                *self.cwd.lock().unwrap() = Some(path);
+            }
+            OscEvent::Mark(MarkKind::Prompt, id) => {
+                let mut marks = self.marks.lock().unwrap();
+                marks.insert(
+                    id,
+                    MarkInfo {
+                        cwd: last_cwd.clone(),
+                        ..Default::default()
+                    },
+                );
+                if marks.len() > 2 * KEEP_MARKS as usize {
+                    marks.retain(|k, _| id.wrapping_sub(*k) < KEEP_MARKS);
+                }
+                drop(marks);
+                self.integrated.store(true, Ordering::SeqCst);
+                self.mark_seq.fetch_add(1, Ordering::SeqCst);
+            }
+            OscEvent::Mark(MarkKind::Command, id) => {
+                if let Some(info) = self.marks.lock().unwrap().get_mut(&id) {
+                    info.started_ms = Some(now);
+                }
+                self.mark_seq.fetch_add(1, Ordering::SeqCst);
+            }
+            OscEvent::Mark(MarkKind::Input, _) => {}
+            OscEvent::End { id, exit } => {
+                if let Some(info) = self.marks.lock().unwrap().get_mut(&id) {
+                    info.ended_ms = Some(now);
+                    info.exit = exit;
+                }
+                self.mark_seq.fetch_add(1, Ordering::SeqCst);
+            }
+        }
     }
 }
 
@@ -53,22 +128,46 @@ impl EventListener for Proxy {
     }
 }
 
-// reads the pty through a scanner that picks OSC 7 out of the stream
+// reads the pty through a filter that picks OSC 7 and OSC 133 out of the stream
 pub struct ScanReader {
     file: File,
-    scanner: Osc7Scanner,
+    filter: OscFilter,
     shared: Arc<Shared>,
+    last_cwd: Option<PathBuf>,
+    // filtered bytes that did not fit the caller's buffer yet
+    pending: Vec<u8>,
+    pending_at: usize,
+    scratch: Vec<u8>,
 }
 
 impl Read for ScanReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let read = self.file.read(buf)?;
-        if read > 0
-            && let Some(cwd) = self.scanner.feed(&buf[..read]).pop()
-        {
-            *self.shared.cwd.lock().unwrap() = Some(cwd);
+        if self.pending_at < self.pending.len() {
+            let rest = &self.pending[self.pending_at..];
+            let n = rest.len().min(buf.len());
+            buf[..n].copy_from_slice(&rest[..n]);
+            self.pending_at += n;
+            return Ok(n);
         }
-        Ok(read)
+        // marks grow when rewritten, leave room for that
+        let room = (buf.len() / 8).max(1);
+        let read = self.file.read(&mut buf[..room])?;
+        if read == 0 || (self.filter.idle() && !buf[..read].contains(&0x1b)) {
+            return Ok(read);
+        }
+        self.scratch.clear();
+        for event in self.filter.feed(&buf[..read], &mut self.scratch) {
+            self.shared.apply(event, &mut self.last_cwd);
+        }
+        if self.scratch.is_empty() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        let n = self.scratch.len().min(buf.len());
+        buf[..n].copy_from_slice(&self.scratch[..n]);
+        self.pending.clear();
+        self.pending.extend_from_slice(&self.scratch[n..]);
+        self.pending_at = 0;
+        Ok(n)
     }
 }
 
@@ -82,8 +181,12 @@ impl ScanPty {
     pub fn new(pty: Pty, shared: Arc<Shared>) -> io::Result<Self> {
         let reader = ScanReader {
             file: pty.file().try_clone()?,
-            scanner: Osc7Scanner::default(),
+            filter: OscFilter::default(),
             shared,
+            last_cwd: None,
+            pending: Vec::new(),
+            pending_at: 0,
+            scratch: Vec::new(),
         };
         Ok(Self { pty, reader })
     }
