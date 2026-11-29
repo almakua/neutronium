@@ -36,14 +36,14 @@ Window state (open windows with their folders and places, recent folders and wor
 
 | Key | Action |
 | --- | --- |
-| cmd+t | empty editor as a tab of the pane files go to |
+| cmd+t | empty editor as a tile of the pane files go to |
 | cmd+n | new window without a root (open a folder in it with cmd+shift+o) |
 | cmd+shift+w | close the window (asks about unsaved files) |
 | cmd+\` / cmd+shift+\` | next / previous window |
 | cmd+alt+shift+o | open recent folders and workspace files |
-| cmd+w | close the tab (the last tab of a pane closes the pane) |
-| ctrl+tab, cmd+shift+] / [ | next / previous tab of the active pane |
-| cmd+1 to cmd+9 | select the tab by index in the active pane |
+| cmd+w | close the tile (the last tile of a pane closes the pane) |
+| ctrl+tab, cmd+shift+] / [ | next / previous tile in strip order |
+| cmd+1 to cmd+9 | select the tile by its atomic number in the strip |
 | cmd+\\ / cmd+shift+\\ | split right / down with a new view of the active tab (a terminal gets a new terminal, a diff is duplicated) |
 | cmd+alt+arrows | focus the pane on the left, right, above or below |
 | cmd+o / cmd+s / cmd+q | open / save / quit |
@@ -79,15 +79,21 @@ Window state (open windows with their folders and places, recent folders and wor
 | cmd+alt+c / w / r | case, whole word, regex in the find bar |
 | cmd+alt+enter | replace all |
 
+## Element tiles
+
+The strip shows every open item as a 88x60 tile with its atomic number (position in the strip), a kind (`term`, `rust`, `toml`, `md`, `log`, `diff`, `git`, `test`...), a two letter symbol and its name. The kind gets a dot for unsaved edits, `run` for a terminal with a running command, and a colored dot for a task status or a file changed on disk. The accent follows the kind. The tile of the focused pane is filled with a mauve ring, tiles visible in other panes sit in a dashed group joined by bonds (the bonded group), the rest is in reserve, in open order. Symbols are unique among the tiles: first letter plus the first letter of the next word, then following consonants, letters and digits.
+
+Click a bonded tile to focus its pane, a reserve tile to show it in its own pane, cmd+click a reserve tile to move it into the focused pane. The close button appears on hover, middle click closes. Right click offers close, close others, close to the right, split right, reveal in file tree, copy path, and stop or rerun for tasks. Files dropped from Finder on the strip open as reserve tiles. The `+` tile opens an empty editor. The right side counts `N bonded · M in reserve` and shows the path of the focused item.
+
 ## Panes and tabs
 
-The window is one split tree of panes and every pane has its own tab bar with editors, terminals, diffs and history views mixed. Closing the last tab of a pane removes the pane, the only pane stays and shows key hints.
+The window is one split tree of panes holding editors, terminals, diffs and history views mixed, and one strip of element tiles above them replaces per pane tab bars. Closing the last tab of a pane removes the pane, the only pane stays and shows key hints.
 
 Files (explorer, `neu`, cmd+p, find in files, terminal links, diffs) open as a tab of the active pane, unless it shows a terminal: then the most recently focused pane without a terminal gets them, and with none a new pane opens to the right. A file that is already open is just activated. Ctrl+\` splits the active pane to the right and puts a new terminal there, so editor then terminal gives editor left and terminal right.
 
-A single click on a file in the explorer opens it in a preview tab (italic title) that the next single click replaces. It becomes a normal tab when you edit it, double click it (tab or tree row) or drag it. Middle click opens a normal tab in a new split to the right. Double click on the empty part of a tab bar opens an empty editor.
+A single click on a file in the explorer opens it in a preview tab (italic title) that the next single click replaces. It becomes a normal tab when you edit it, double click it (tab or tree row) or drag it. Middle click opens a normal tab in a new split to the right. Double click on the empty part of the strip opens an empty editor.
 
-Drag a tab to reorder it, drop it on another tab bar to move it, or on a pane body: the center moves it there, the outer quarter of each edge splits that pane (a translucent overlay shows the result). Rows from the explorer and files from Finder follow the same zones, except that dropped on the center of a terminal they type the quoted path.
+Drag a tile within the reserve to reorder it, or drop it on a pane body: the center moves it there, the outer quarter of each edge splits that pane (a translucent overlay shows the result). Rows from the explorer and files from Finder follow the same zones, except that dropped on the center of a terminal they type the quoted path.
 
 ## File manager
 

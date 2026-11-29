@@ -77,6 +77,7 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 11 done: one commit box for the active repo, `neu <dir>` from a terminal focuses or opens that folder window, LSP shared across roots only once the server is ready, removing the last root leaves a rootless window
 
 - Phase 12.1 done: fonts in `crates/theme/assets/fonts`, no rounded clipping in gpui (mantle panes bleed ~3px at the bottom corners), font size stays 13 with 1.5 line height, sidebar hidden by default
+- Phase 12.2 done: `Cargo.toml` symbol is `Cr` (rule gives no `Cg`), short stems fall back to extension letters, strip spans the window above sidebar and panes, no auto scroll to the active tile, tile menu is the shared picker
 
 ## Phase 12: UI redesign (current)
 

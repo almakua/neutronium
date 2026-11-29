@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
@@ -8,8 +8,8 @@ use std::{
 use gpui::{
     Action, AnyElement, App, Bounds, Context, DragMoveEvent, EntityId, EventEmitter, ExternalPaths,
     FocusHandle, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, PromptLevel, Render, ScrollHandle, SharedString, Styled,
-    Subscription, Window, actions, canvas, div, prelude::*, px, relative,
+    ParentElement, Pixels, Point, PromptLevel, Render, SharedString, Styled, Subscription, Window,
+    actions, canvas, div, prelude::*, px, relative,
 };
 use theme::{Theme, metrics};
 
@@ -18,6 +18,7 @@ use crate::{
     item::{DiskState, ItemHandle},
     layout::{DropZone, Layout},
     split_tree::{Axis, Direction, PaneId, Side, SplitPath, SplitTree},
+    tiles::{self, Accent, PaneSlot, StripSlot},
 };
 
 actions!(
@@ -51,8 +52,10 @@ pub enum WorkspaceEvent {
     },
     // a split was asked while a terminal is active, the owner starts a new one next to it
     SplitTerminal(Axis),
-    // a tab was right clicked, the owner offers what can be done with it
+    // a tile was right clicked, the owner offers what can be done with it
     TabMenu(EntityId),
+    // files dropped on the strip, the owner opens them as reserve tiles
+    OpenReserve(Vec<PathBuf>),
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -72,7 +75,42 @@ pub enum Open {
 
 pub(crate) struct PaneItem {
     pub handle: Box<dyn ItemHandle>,
+    // open order key, the reserve of the strip is sorted by it
+    pub order: f64,
     _subscription: Subscription,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileState {
+    // shown in the focused pane
+    Active,
+    // shown in another pane
+    Bonded,
+    // open but not visible
+    Reserve,
+}
+
+// everything the strip and the pane headers draw of one item
+#[derive(Clone, Debug)]
+pub struct StripTile {
+    pub item: EntityId,
+    pub pane: PaneId,
+    pub ix: usize,
+    pub state: TileState,
+    // 1 based position in the strip
+    pub number: usize,
+    pub kind: String,
+    pub accent: Accent,
+    pub symbol: String,
+    pub name: String,
+    pub dirty: bool,
+    pub running: bool,
+    pub preview: bool,
+    pub disk: DiskState,
+    pub status: Option<crate::ItemStatus>,
+    pub tint: Option<gpui::Hsla>,
+    // file or working directory, empty when there is none
+    pub location: PathBuf,
 }
 
 // payload of a tab drag
@@ -110,8 +148,8 @@ impl Render for TabDragPreview {
 // what the pointer is aiming at during a drag, drawn as an indicator
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Hint {
-    // between tabs of a bar, `owner` is the element that reported it
-    Insert { pane: PaneId, ix: usize, owner: u64 },
+    // between tiles of the reserve, `owner` is the element that reported it
+    Insert { ix: usize, owner: u64 },
     Zone { pane: PaneId, zone: DropZone },
 }
 
@@ -121,7 +159,7 @@ pub struct Workspace {
     // split being dragged and the last painted bounds of every split
     drag: Option<(SplitPath, Axis)>,
     split_bounds: Rc<RefCell<HashMap<SplitPath, Bounds<Pixels>>>>,
-    tab_scrolls: RefCell<HashMap<PaneId, ScrollHandle>>,
+    next_order: Cell<f64>,
     // focus target while the only pane has no tabs
     empty_focus: FocusHandle,
     pub(crate) hint: Option<Hint>,
@@ -138,7 +176,7 @@ impl Workspace {
             factory,
             drag: None,
             split_bounds: Rc::default(),
-            tab_scrolls: RefCell::default(),
+            next_order: Cell::new(1.),
             empty_focus: cx.focus_handle(),
             hint: None,
             has_root: false,
@@ -199,14 +237,6 @@ impl Workspace {
         &self.layout.tree
     }
 
-    pub(crate) fn scroll_handle(&self, pane: PaneId) -> ScrollHandle {
-        self.tab_scrolls
-            .borrow_mut()
-            .entry(pane)
-            .or_default()
-            .clone()
-    }
-
     pub(crate) fn make_item(
         &self,
         handle: Box<dyn ItemHandle>,
@@ -214,8 +244,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> PaneItem {
         let subscription = handle.observe(window, cx);
+        let order = self.next_order.get();
+        self.next_order.set(order + 1.);
         PaneItem {
             handle,
+            order,
             _subscription: subscription,
         }
     }
@@ -241,7 +274,6 @@ impl Workspace {
             return;
         };
         state.active = ix.min(state.items.len().saturating_sub(1));
-        self.scroll_handle(pane).scroll_to_item(ix);
         self.layout.set_active(pane);
         if focus {
             self.focus_active(window, cx);
@@ -318,6 +350,14 @@ impl Workspace {
         self.layout
             .items()
             .find(|(_, item)| item.handle.item_id() == id)
+            .map(|(_, item)| item.handle.boxed_clone())
+    }
+
+    // the item showing this file, shown or not
+    pub fn item_by_path(&self, path: &Path, cx: &App) -> Option<Box<dyn ItemHandle>> {
+        self.layout
+            .items()
+            .find(|(_, item)| item.handle.path(cx).as_deref() == Some(path))
             .map(|(_, item)| item.handle.boxed_clone())
     }
 
@@ -494,7 +534,7 @@ impl Workspace {
     }
 
     // an empty editor in the pane files would go to
-    fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let item = self.new_empty(window, cx);
         self.open_item(item, Open::Tab, true, window, cx);
     }
@@ -667,7 +707,7 @@ impl Workspace {
     }
 
     // closes a tab after the usual confirms
-    pub(crate) fn request_close_item(
+    pub fn request_close_item(
         &mut self,
         item: EntityId,
         window: &mut Window,
@@ -728,10 +768,7 @@ impl Workspace {
             return;
         };
         let was_active = pane == self.layout.active();
-        let removed = self.layout.take_item(pane, ix);
-        if removed.is_some_and(|(_, gone)| gone) {
-            self.tab_scrolls.borrow_mut().remove(&pane);
-        }
+        self.layout.take_item(pane, ix);
         // the pane that held the focus may have a new active tab or be gone
         if was_active || !self.layout.pane_ids().contains(&pane) {
             self.focus_active(window, cx);
@@ -765,24 +802,199 @@ impl Workspace {
         }
     }
 
-    fn cycle_tab(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+    // position of the active item in the strip
+    fn strip_position(&self, slots: &[StripSlot]) -> Option<usize> {
         let pane = self.layout.active();
-        let Some(state) = self.layout.pane(pane).filter(|p| !p.items.is_empty()) else {
-            return;
-        };
-        let len = state.items.len() as isize;
-        let ix = (state.active as isize + delta).rem_euclid(len) as usize;
-        self.activate_tab(pane, ix, window, cx);
+        let active = self.layout.pane(pane)?.active;
+        slots.iter().position(|s| s.pane == pane && s.ix == active)
     }
 
-    fn select_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let pane = self.layout.active();
-        if self.layout.pane(pane).is_some_and(|p| ix < p.items.len()) {
-            self.activate_tab(pane, ix, window, cx);
+    // steps through the tiles in strip order
+    fn cycle_tab(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let slots = self.strip_slots();
+        let current = self.strip_position(&slots);
+        if let Some(slot) = tiles::cycle(slots.len(), current, delta).map(|n| slots[n]) {
+            self.activate_tab(slot.pane, slot.ix, window, cx);
         }
     }
 
-    // drag and drop of tabs
+    // the tile with this 0 based atomic number
+    fn select_tab(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(slot) = self.strip_slots().get(n).copied() {
+            self.activate_tab(slot.pane, slot.ix, window, cx);
+        }
+    }
+
+    // order of the strip: bonded group, then reserve
+    pub(crate) fn strip_slots(&self) -> Vec<StripSlot> {
+        let panes: Vec<PaneSlot> = self
+            .layout
+            .pane_ids()
+            .into_iter()
+            .filter_map(|id| {
+                let state = self.layout.pane(id)?;
+                Some(PaneSlot {
+                    pane: id,
+                    active: state.active,
+                    orders: state.items.iter().map(|i| i.order).collect(),
+                })
+            })
+            .collect();
+        tiles::strip_order(&panes)
+    }
+
+    // how many panes show something
+    pub fn bonded_count(&self) -> usize {
+        tiles::bonded_count(&self.strip_slots())
+    }
+
+    // the tiles of the strip in order, symbols resolved among them
+    pub fn strip(&self, cx: &App) -> Vec<StripTile> {
+        let slots = self.strip_slots();
+        let active_pane = self.layout.active();
+        let mut tiles: Vec<StripTile> = slots
+            .iter()
+            .enumerate()
+            .filter_map(|(n, slot)| {
+                let state = self.layout.pane(slot.pane)?;
+                let handle = &state.items.get(slot.ix)?.handle;
+                let terminal = handle.is_terminal(cx);
+                let view_key = handle.view_key(cx);
+                let path = handle.path(cx);
+                let kind = tiles::tile_kind(terminal, view_key.as_deref(), path.as_deref());
+                let name = match handle.pty_info(cx) {
+                    Some(info) if view_key.is_none() => info.shell,
+                    _ => handle.title(cx).to_string(),
+                };
+                let status = handle.status(cx);
+                Some(StripTile {
+                    item: handle.item_id(),
+                    pane: slot.pane,
+                    ix: slot.ix,
+                    state: match (slot.bonded, slot.pane == active_pane) {
+                        (true, true) => TileState::Active,
+                        (true, false) => TileState::Bonded,
+                        _ => TileState::Reserve,
+                    },
+                    number: n + 1,
+                    kind: kind.label,
+                    accent: kind.accent,
+                    symbol: String::new(),
+                    name,
+                    dirty: handle.is_dirty(cx),
+                    running: terminal
+                        && (status == Some(crate::ItemStatus::Running)
+                            || handle.busy_reason(cx).is_some()),
+                    preview: state.preview == Some(slot.ix),
+                    disk: handle.disk_state(cx),
+                    status,
+                    tint: path.and_then(|p| crate::path_tint(&p, cx)),
+                    location: handle
+                        .path(cx)
+                        .or_else(|| handle.working_dir(cx))
+                        .unwrap_or_default(),
+                })
+            })
+            .collect();
+        let names: Vec<&str> = tiles.iter().map(|t| t.name.as_str()).collect();
+        let symbols = tiles::assign_symbols(&names);
+        for (tile, symbol) in tiles.iter_mut().zip(symbols) {
+            tile.symbol = symbol;
+        }
+        tiles
+    }
+
+    // a click on a tile: a reserve tile shows in its own pane, cmd moves it into the focused one
+    pub(crate) fn click_tile(
+        &mut self,
+        tile: &StripTile,
+        into_focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if tile.state == TileState::Reserve && into_focused {
+            let dest = self.layout.active();
+            let end = self.layout.pane(dest).map_or(0, |p| p.items.len());
+            if dest != tile.pane {
+                self.move_tab(tile.item, window, cx, |layout, from, ix| {
+                    layout.move_to_tab(from, ix, dest, end)
+                });
+                return;
+            }
+        }
+        self.activate_tab(tile.pane, tile.ix, window, cx);
+    }
+
+    // opens an item as a reserve tile of the focused pane without showing it
+    pub fn add_reserve(
+        &mut self,
+        item: Box<dyn ItemHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let item = self.make_item(item, window, cx);
+        let pane = self.layout.active();
+        let empty = self.layout.pane(pane).is_none_or(|p| p.items.is_empty());
+        let Some(state) = self.layout.pane_mut(pane) else {
+            return;
+        };
+        if empty {
+            let at = state.items.len();
+            state.insert(at, item);
+            self.focus_active(window, cx);
+        } else {
+            state.items.push(item);
+        }
+        cx.notify();
+    }
+
+    // closes every other tile
+    pub fn request_close_others(
+        &mut self,
+        keep: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids: Vec<EntityId> = self.item_ids().into_iter().filter(|i| *i != keep).collect();
+        self.close_many(ids, window, cx);
+    }
+
+    // closes the tiles after this one in strip order
+    pub fn request_close_after(
+        &mut self,
+        item: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let order: Vec<EntityId> = self.strip(cx).into_iter().map(|t| t.item).collect();
+        let Some(at) = order.iter().position(|i| *i == item) else {
+            return;
+        };
+        self.close_many(order[at + 1..].to_vec(), window, cx);
+    }
+
+    fn close_many(&mut self, ids: Vec<EntityId>, window: &mut Window, cx: &mut Context<Self>) {
+        if ids.is_empty() {
+            return;
+        }
+        let closing = ids.clone();
+        self.guarded(closing, window, cx, move |this, window, cx| {
+            for id in ids {
+                this.close_item(id, window, cx);
+            }
+        });
+    }
+
+    // a second view of an item in a split to its right
+    pub fn split_item_of(&mut self, item: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((pane, ix)) = self.layout.find(|i| i.handle.item_id() == item) else {
+            return;
+        };
+        self.show_tab(pane, ix, true, window, cx);
+        self.split(Axis::Horizontal, window, cx);
+    }
+
+    // drag and drop of tiles
 
     fn set_hint(&mut self, hint: Option<Hint>, cx: &mut Context<Self>) {
         if self.hint != hint {
@@ -808,10 +1020,9 @@ impl Workspace {
         }
     }
 
-    // a tab drag moved over a tab (or the free part of a bar when `ix` is the tab count)
-    pub(crate) fn tab_drag(
+    // a tile drag moved over a reserve tile (or the free part of the strip, `owner` of max)
+    pub(crate) fn reserve_drag(
         &mut self,
-        pane: PaneId,
         ix: usize,
         owner: u64,
         bounds: Bounds<Pixels>,
@@ -821,29 +1032,39 @@ impl Workspace {
         if bounds.contains(&position) {
             let after = position.x > bounds.origin.x + bounds.size.width / 2. && owner != u64::MAX;
             let ix = if after { ix + 1 } else { ix };
-            self.set_hint(Some(Hint::Insert { pane, ix, owner }), cx);
+            self.set_hint(Some(Hint::Insert { ix, owner }), cx);
         } else if matches!(self.hint, Some(Hint::Insert { owner: o, .. }) if o == owner) {
             self.set_hint(None, cx);
         }
     }
 
-    // a tab dropped on the bar of a pane, at the position the hint shows
-    pub(crate) fn drop_tab_on_bar(
-        &mut self,
-        pane: PaneId,
-        dragged: &DraggedTab,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let end = self.layout.pane(pane).map_or(0, |p| p.items.len());
+    // a tile dropped on the strip: inside the reserve it moves to the position the hint shows
+    pub(crate) fn drop_tab_on_strip(&mut self, dragged: &DraggedTab, cx: &mut Context<Self>) {
+        let slots = self.strip_slots();
+        let reserve: Vec<(EntityId, f64)> = slots
+            .iter()
+            .filter(|s| !s.bonded)
+            .filter_map(|s| {
+                let item = self.layout.pane(s.pane)?.items.get(s.ix)?;
+                Some((item.handle.item_id(), item.order))
+            })
+            .collect();
         let at = match self.hint {
-            Some(Hint::Insert { pane: p, ix, .. }) if p == pane => ix,
-            _ => end,
+            Some(Hint::Insert { ix, .. }) => ix,
+            _ => reserve.len(),
         };
         self.hint = None;
-        self.move_tab(dragged.item, window, cx, |layout, from, ix| {
-            layout.move_to_tab(from, ix, pane, at)
-        });
+        let key = tiles::reorder_key(&reserve, dragged.item, at);
+        let found = self.layout.find(|i| i.handle.item_id() == dragged.item);
+        if let Some((pane, ix)) = found
+            && let Some(item) = self
+                .layout
+                .pane_mut(pane)
+                .and_then(|state| state.items.get_mut(ix))
+        {
+            item.order = key;
+        }
+        cx.notify();
     }
 
     // a tab dropped on a pane body: the zone under the pointer decides
@@ -879,16 +1100,14 @@ impl Workspace {
     }
 
     #[cfg(test)]
-    pub(crate) fn move_tab_to_bar(
+    pub(crate) fn move_tab_to_reserve(
         &mut self,
         item: EntityId,
-        pane: PaneId,
-        ix: usize,
-        window: &mut Window,
+        at: usize,
         cx: &mut Context<Self>,
     ) {
-        self.hint = Some(Hint::Insert { pane, ix, owner: 0 });
-        self.drop_tab_on_bar(pane, &DraggedTab { item }, window, cx);
+        self.hint = Some(Hint::Insert { ix: at, owner: 0 });
+        self.drop_tab_on_strip(&DraggedTab { item }, cx);
     }
 
     fn move_tab(
@@ -908,9 +1127,6 @@ impl Workspace {
         if apply(&mut self.layout, from, ix) {
             let active = self.layout.active();
             let ix = self.layout.pane(active).map_or(0, |p| p.active);
-            self.tab_scrolls
-                .borrow_mut()
-                .retain(|id, _| self.layout.pane(*id).is_some());
             self.show_tab(active, ix, true, window, cx);
         }
         cx.notify();
@@ -996,7 +1212,13 @@ impl Workspace {
         Some(shape.into_any_element())
     }
 
-    fn render_pane(&self, id: PaneId, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_pane(
+        &self,
+        id: PaneId,
+        tiles: &[StripTile],
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let content = match self.layout.pane(id).and_then(|p| p.active_item()) {
             Some(item) => item.handle.to_any().into_any_element(),
             None => self.empty_state(theme, cx),
@@ -1041,8 +1263,17 @@ impl Workspace {
             .child(content)
             .children(self.drop_overlay(id, theme, cx));
         let active = self.layout.pane(id).and_then(|p| p.active_item());
-        let header =
-            crate::header::pane_header(active.map(|i| i.handle.as_ref()), &self.roots, theme, cx);
+        let active_ix = self.layout.pane(id).map(|p| p.active);
+        let tile = tiles
+            .iter()
+            .find(|t| t.pane == id && Some(t.ix) == active_ix);
+        let header = crate::header::pane_header(
+            active.map(|i| i.handle.as_ref()),
+            tile,
+            &self.roots,
+            theme,
+            cx,
+        );
         // a card: hairline border, rounded, no focus ring
         div()
             .id(("pane", id.0))
@@ -1058,7 +1289,6 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| this.focus_pane(id, window, cx)),
             )
-            .child(self.render_tab_bar(id, theme, cx))
             .child(header)
             .child(body)
             .into_any_element()
@@ -1076,19 +1306,20 @@ impl Workspace {
         &self,
         node: &SplitTree,
         path: SplitPath,
+        tiles: &[StripTile],
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match node {
-            SplitTree::Leaf(id) => self.render_pane(*id, theme, cx),
+            SplitTree::Leaf(id) => self.render_pane(*id, tiles, theme, cx),
             SplitTree::Split { axis, ratio, a, b } => {
                 let axis = *axis;
                 let mut path_a = path.clone();
                 path_a.push(false);
                 let mut path_b = path.clone();
                 path_b.push(true);
-                let first = self.render_node(a, path_a, theme, cx);
-                let second = self.render_node(b, path_b, theme, cx);
+                let first = self.render_node(a, path_a, tiles, theme, cx);
+                let second = self.render_node(b, path_b, tiles, theme, cx);
 
                 let bounds = self.split_bounds.clone();
                 let bounds_path = path.clone();
@@ -1152,18 +1383,14 @@ impl Workspace {
             }
         }
     }
-
-    pub(crate) fn disk_state_of(&self, pane: PaneId, ix: usize, cx: &App) -> DiskState {
-        self.pane_item(pane, ix)
-            .map_or(DiskState::Clean, |i| i.disk_state(cx))
-    }
 }
 
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let tree = self.layout.tree.clone();
-        let body = self.render_node(&tree, Vec::new(), &theme, cx);
+        let tiles = self.strip(cx);
+        let body = self.render_node(&tree, Vec::new(), &tiles, &theme, cx);
 
         div()
             .key_context("Workspace")

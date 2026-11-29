@@ -3,6 +3,7 @@ use gpui::{
     Styled, WindowControlArea, div, prelude::*, px,
 };
 use theme::{Theme, metrics};
+use workspace::TileState;
 
 use super::{Root, filler};
 use crate::{
@@ -68,22 +69,24 @@ impl Root {
                     .text_color(muted)
                     .child(version),
             );
+        // inset so a long path never runs under the wordmark or the palette button
         let centre = div()
             .absolute()
             .top_0()
             .bottom_0()
-            .left_0()
-            .right_0()
+            .left(px(340.))
+            .right(px(280.))
+            .overflow_hidden()
             .flex()
             .items_center()
             .justify_center()
             .gap(px(10.))
             .text_size(px(12.))
             .text_color(secondary(theme))
-            .child(path)
+            .child(div().min_w_0().truncate().child(path))
             .when_some(branch, |d, branch| {
                 d.child(div().text_color(theme.surface2).child("/"))
-                    .child(div().text_color(theme.git_added).child(branch))
+                    .child(div().flex_none().text_color(theme.git_added).child(branch))
             })
             .children(modified.map(|m| div().text_color(theme.git_modified).child(m)))
             .children(added.map(|a| div().text_color(theme.git_added).child(a)));
@@ -139,19 +142,25 @@ impl Root {
             _ => Focus::Other,
         };
         let vim = item.and_then(|i| i.mode_text(cx));
-        let title = item.map(|i| i.title(cx).to_string()).unwrap_or_default();
+        let tile = workspace
+            .strip(cx)
+            .into_iter()
+            .find(|t| t.state == TileState::Active);
+        let kind = tile.as_ref().map(|t| t.kind.clone()).unwrap_or_default();
         let (mode, block_bg) = match focus {
             Focus::Terminal => (
-                status::mode_block(focus, None, &title),
+                status::mode_block(focus, None, &kind),
                 theme.tile_accents.term,
             ),
             Focus::Editor => (
-                status::mode_block(focus, vim.as_deref(), &title),
+                status::mode_block(focus, vim.as_deref(), &kind),
                 theme.vim_label_bg,
             ),
             Focus::Other => (
-                status::mode_block(focus, None, &title),
-                theme.tile_accents.other,
+                status::mode_block(focus, None, &kind),
+                tile.as_ref().map_or(theme.tile_accents.other, |t| {
+                    workspace::tile_accent(theme, t.accent)
+                }),
             ),
         };
         let right = match (&pty, item.and_then(|i| i.cursor_position(cx))) {
@@ -200,7 +209,7 @@ impl Root {
             .child(
                 div()
                     .pr(px(16.))
-                    .child(status::bonded_label(workspace.pane_count())),
+                    .child(status::bonded_label(workspace.bonded_count())),
             )
     }
 }

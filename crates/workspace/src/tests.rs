@@ -8,8 +8,8 @@ use gpui::{
 use theme::Theme;
 
 use crate::{
-    Axis, DropZone, Item, ItemFactory, ItemHandle, Open, PaneId, SplitDown, SplitRight, Workspace,
-    WorkspaceEvent,
+    Axis, DropZone, Item, ItemFactory, ItemHandle, Open, PaneId, SplitDown, SplitRight, TileStrip,
+    Workspace, WorkspaceEvent,
 };
 
 struct TestItem {
@@ -83,11 +83,33 @@ impl Render for TestItem {
 
 type Cx = VisualTestContext;
 
+// the strip above the panes, like the root view lays them out
+struct Host {
+    strip: Entity<TileStrip>,
+    ws: Entity<Workspace>,
+}
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.strip.clone())
+            .child(div().flex_1().min_h_0().p(px(8.)).child(self.ws.clone()))
+    }
+}
+
 fn setup(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Cx) {
     cx.update(|cx| cx.set_global(Theme::dark()));
     let factory: ItemFactory =
         Rc::new(|_, cx| Box::new(cx.new(|cx| TestItem::new("untitled", false, cx))));
-    let (ws, cx) = cx.add_window_view(|window, cx| Workspace::new(factory, window, cx));
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let ws = cx.new(|cx| Workspace::new(factory, window, cx));
+        let strip = cx.new(|cx| TileStrip::new(ws.clone(), cx));
+        Host { strip, ws }
+    });
+    let ws = host.read_with(cx, |host, _| host.ws.clone());
     (ws, cx)
 }
 
@@ -277,12 +299,12 @@ fn tab_moves_between_panes_and_splits(cx: &mut TestAppContext) {
     assert_eq!(ids.len(), 2);
     assert_eq!(titles(&ws, ids[0], cx), ["a.rs", "b.rs"]);
     assert_eq!(titles(&ws, ids[1], cx), ["c.rs"]);
-    // dragging the lone tab back into the first bar removes its pane
+    // dropping the lone tab back on the center of the first pane removes its pane
     ws.update_in(cx, |ws, window, cx| {
-        ws.move_tab_to_bar(moved, ids[0], 0, window, cx)
+        ws.move_tab_to_zone(moved, ids[0], DropZone::Center, window, cx)
     });
     assert_eq!(panes(&ws, cx), vec![ids[0]]);
-    assert_eq!(titles(&ws, ids[0], cx), ["c.rs", "a.rs", "b.rs"]);
+    assert_eq!(titles(&ws, ids[0], cx), ["a.rs", "b.rs", "c.rs"]);
 }
 
 #[gpui::test]
@@ -304,7 +326,7 @@ fn focus_moves_by_geometry(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn tab_shortcuts_stay_inside_the_pane(cx: &mut TestAppContext) {
+fn tab_shortcuts_follow_the_strip_order(cx: &mut TestAppContext) {
     let (ws, cx) = setup(cx);
     open(&ws, "a.rs", Open::Tab, cx);
     open(&ws, "b.rs", Open::Tab, cx);
@@ -312,6 +334,7 @@ fn tab_shortcuts_stay_inside_the_pane(cx: &mut TestAppContext) {
     let p = panes(&ws, cx)[0];
     let active =
         |ws: &Entity<Workspace>, cx: &mut Cx| ws.read_with(cx, |ws, _| ws.pane_active_ix(p));
+    // strip: c (bonded), a, b (reserve by open order)
     assert_eq!(active(&ws, cx), Some(2));
     ws.update_in(cx, |_, window, cx| {
         window.dispatch_action(Box::new(crate::NextTab), cx)
@@ -319,19 +342,96 @@ fn tab_shortcuts_stay_inside_the_pane(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(active(&ws, cx), Some(0));
     ws.update_in(cx, |_, window, cx| {
-        window.dispatch_action(Box::new(crate::ActivateTab(1)), cx)
+        window.dispatch_action(Box::new(crate::PrevTab), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(active(&ws, cx), Some(2));
+    // cmd+3 is the third tile, which is b
+    ws.update_in(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(crate::ActivateTab(2)), cx)
     });
     cx.run_until_parked();
     assert_eq!(active(&ws, cx), Some(1));
 }
 
 #[gpui::test]
-fn double_click_on_the_free_tab_bar_opens_an_empty_editor(cx: &mut TestAppContext) {
+fn the_strip_lists_bonded_tiles_then_the_reserve_with_symbols(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    open(&ws, "osc.rs", Open::Tab, cx);
+    open(&ws, "ROADMAP.md", Open::Tab, cx);
+    terminal(&ws, cx);
+    let tiles = ws.read_with(cx, |ws, cx| ws.strip(cx));
+    let summary: Vec<_> = tiles
+        .iter()
+        .map(|t| {
+            (
+                t.number,
+                t.name.as_str(),
+                t.kind.as_str(),
+                t.symbol.as_str(),
+            )
+        })
+        .collect();
+    // the terminal and the markdown file are shown, osc.rs is in reserve
+    assert_eq!(
+        summary,
+        [
+            (1, "ROADMAP.md", "md", "Rd"),
+            (2, "term", "term", "Tr"),
+            (3, "osc.rs", "rust", "Os"),
+        ]
+    );
+    assert_eq!(ws.read_with(cx, |ws, _| ws.bonded_count()), 2);
+}
+
+#[gpui::test]
+fn clicking_a_reserve_tile_shows_it_and_cmd_click_moves_it(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    open(&ws, "a.rs", Open::Tab, cx);
+    open(&ws, "b.rs", Open::Tab, cx);
+    terminal(&ws, cx);
+    let ids = panes(&ws, cx);
+    let reserve = ws.read_with(cx, |ws, cx| ws.strip(cx).pop().unwrap());
+    assert_eq!(reserve.name, "a.rs");
+    // plain click: shown in its own pane, which takes the focus
+    ws.update_in(cx, |ws, window, cx| {
+        ws.click_tile(&reserve, false, window, cx)
+    });
+    assert_eq!(ws.read_with(cx, |ws, _| ws.active_pane()), ids[0]);
+    assert_eq!(ws.read_with(cx, |ws, _| ws.pane_active_ix(ids[0])), Some(0));
+    // cmd+click on the new reserve tile (b.rs) moves it into the focused pane
+    let reserve = ws.read_with(cx, |ws, cx| ws.strip(cx).pop().unwrap());
+    assert_eq!(reserve.name, "b.rs");
+    ws.update_in(cx, |ws, window, cx| {
+        ws.click_tile(&reserve, true, window, cx)
+    });
+    assert_eq!(titles(&ws, ids[0], cx).len(), 2);
+}
+
+#[gpui::test]
+fn dropping_inside_the_reserve_reorders_it(cx: &mut TestAppContext) {
+    let (ws, cx) = setup(cx);
+    for name in ["a.rs", "b.rs", "c.rs", "d.rs"] {
+        open(&ws, name, Open::Tab, cx);
+    }
+    let names = |ws: &Entity<Workspace>, cx: &mut Cx| {
+        ws.read_with(cx, |ws, cx| {
+            ws.strip(cx).into_iter().map(|t| t.name).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(names(&ws, cx), ["d.rs", "a.rs", "b.rs", "c.rs"]);
+    let last = ws.read_with(cx, |ws, cx| ws.strip(cx).pop().unwrap().item);
+    ws.update(cx, |ws, cx| ws.move_tab_to_reserve(last, 0, cx));
+    assert_eq!(names(&ws, cx), ["d.rs", "c.rs", "a.rs", "b.rs"]);
+}
+
+#[gpui::test]
+fn double_click_on_the_free_strip_opens_an_empty_editor(cx: &mut TestAppContext) {
     let (ws, cx) = setup(cx);
     open(&ws, "a.rs", Open::Tab, cx);
     cx.run_until_parked();
-    // far right of the 34px bar is the free part
-    let position = point(px(900.), px(17.));
+    // the middle of the 76px strip, right of the tiles and left of the counter
+    let position = point(px(600.), px(38.));
     for count in [1, 2] {
         cx.simulate_event(MouseDownEvent {
             button: MouseButton::Left,
@@ -358,10 +458,10 @@ fn dragging_a_tab_onto_another_pane_edge_splits(cx: &mut TestAppContext) {
     open(&ws, "a.rs", Open::Tab, cx);
     open(&ws, "b.rs", Open::Tab, cx);
     cx.run_until_parked();
-    // grab the first tab and drop it near the bottom edge of the body
+    // grab the reserve tile of a.rs and drop it near the bottom edge of the body
     let size = cx.update(|window, _| window.viewport_size());
     let (mid, bottom) = (f32::from(size.width) / 2., f32::from(size.height) - 10.);
-    let down = point(px(40.), px(17.));
+    let down = point(px(170.), px(38.));
     cx.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
         position: down,
@@ -369,7 +469,7 @@ fn dragging_a_tab_onto_another_pane_edge_splits(cx: &mut TestAppContext) {
         click_count: 1,
         first_mouse: false,
     });
-    for (x, y) in [(60., 60.), (mid, 300.), (mid, bottom - 40.), (mid, bottom)] {
+    for (x, y) in [(190., 60.), (mid, 300.), (mid, bottom - 40.), (mid, bottom)] {
         cx.simulate_event(MouseMoveEvent {
             position: point(px(x), px(y)),
             pressed_button: Some(MouseButton::Left),

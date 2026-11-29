@@ -3,19 +3,7 @@ use std::path::{Path, PathBuf};
 use gpui::{AnyElement, App, Hsla, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use theme::{Theme, metrics};
 
-use crate::{ItemHandle, PtyInfo};
-
-// first letter uppercase plus the second one, until tiles bring their own symbols
-pub(crate) fn badge_symbol(name: &str) -> String {
-    let mut letters = name.chars().filter(|c| c.is_alphanumeric());
-    let first = letters.next().map(|c| c.to_uppercase().to_string());
-    let second = letters.next().map(|c| c.to_lowercase().to_string());
-    format!(
-        "{}{}",
-        first.unwrap_or_default(),
-        second.unwrap_or_default()
-    )
-}
+use crate::{ItemHandle, PtyInfo, StripTile, strip::tile_accent};
 
 // `zsh · ~/dev/neutronium`
 pub(crate) fn terminal_label(shell: &str, cwd: &Path, home: Option<&Path>) -> String {
@@ -25,19 +13,6 @@ pub(crate) fn terminal_label(shell: &str, cwd: &Path, home: Option<&Path>) -> St
 // `pid 48213 · 212×47`
 pub(crate) fn pty_label(info: &PtyInfo) -> String {
     format!("pid {} \u{b7} {}\u{d7}{}", info.pid, info.cols, info.rows)
-}
-
-// the tile accent of a file by its extension
-pub(crate) fn file_accent(theme: &Theme, path: Option<&Path>) -> Hsla {
-    let accents = &theme.tile_accents;
-    match path.and_then(|p| p.extension()).and_then(|e| e.to_str()) {
-        Some("rs") => accents.rust,
-        Some("toml" | "yaml" | "yml" | "json" | "ini" | "conf") => accents.config,
-        Some("md" | "markdown") => accents.markdown,
-        Some("log") => accents.log,
-        Some(_) => accents.code,
-        None => accents.other,
-    }
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -67,6 +42,7 @@ fn badge(symbol: String, accent: Hsla, filled: bool, theme: &Theme) -> impl Into
 // the 30px row above the content of a pane
 pub(crate) fn pane_header(
     item: Option<&dyn ItemHandle>,
+    tile: Option<&StripTile>,
     roots: &[PathBuf],
     theme: &Theme,
     cx: &App,
@@ -89,18 +65,14 @@ pub(crate) fn pane_header(
         return row.into_any_element();
     };
     let title = item.title(cx).to_string();
+    let symbol = tile.map(|t| t.symbol.clone()).unwrap_or_default();
+    let accent = tile.map_or(theme.tile_accents.other, |t| tile_accent(theme, t.accent));
     if let Some(info) = item.pty_info(cx) {
         let cwd = item.working_dir(cx).unwrap_or_default();
         let label = terminal_label(&info.shell, &cwd, home_dir().as_deref());
         return row
-            .child(badge(
-                badge_symbol(&info.shell),
-                theme.tile_accents.term,
-                true,
-                theme,
-            ))
-            .child(div().min_w_0().whitespace_nowrap().child(label))
-            .child(div().flex_1())
+            .child(badge(symbol, accent, true, theme))
+            .child(div().flex_1().min_w_0().truncate().child(label))
             .child(
                 div()
                     .flex_none()
@@ -111,7 +83,6 @@ pub(crate) fn pane_header(
             .into_any_element();
     }
     let path = item.path(cx);
-    let accent = file_accent(theme, path.as_deref());
     let crumbs = match &path {
         Some(path) => roots::breadcrumb(path, roots),
         None => vec![title.clone()],
@@ -132,10 +103,11 @@ pub(crate) fn pane_header(
             .into_any_element();
         separator.into_iter().chain(Some(part))
     });
-    row.child(badge(badge_symbol(&title), accent, false, theme))
+    row.child(badge(symbol, accent, false, theme))
         .child(
             div()
                 .min_w_0()
+                .overflow_hidden()
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -150,16 +122,6 @@ pub(crate) fn pane_header(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn symbols_are_two_letters() {
-        assert_eq!(badge_symbol("zsh"), "Zs");
-        assert_eq!(badge_symbol("osc.rs"), "Os");
-        assert_eq!(badge_symbol("ROADMAP.md"), "Ro");
-        assert_eq!(badge_symbol(".gitignore"), "Gi");
-        assert_eq!(badge_symbol("x"), "X");
-        assert_eq!(badge_symbol(""), "");
-    }
 
     #[test]
     fn labels() {

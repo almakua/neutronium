@@ -764,42 +764,90 @@ impl Root {
         }
     }
 
-    // right click on a tab: what can be done with a task terminal
+    // right click on a tile: close, split, reveal and copy, plus stop and rerun for a task
     pub(super) fn tab_menu(&mut self, item: EntityId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(terminal) = self
-            .workspace
-            .read(cx)
-            .item_by_id(item, cx)
-            .and_then(|i| i.to_any().downcast::<Terminal>().ok())
-        else {
+        let Some(handle) = self.workspace.read(cx).item_by_id(item, cx) else {
             return;
         };
-        let Some(spec) = terminal.read(cx).task_spec().cloned() else {
-            return;
-        };
-        let running = terminal.read(cx).task_status() == Some(workspace::ItemStatus::Running);
         let this = cx.weak_entity();
         let mut items = Vec::new();
-        if running {
-            let handle = terminal.clone();
+        let task = handle
+            .to_any()
+            .downcast::<Terminal>()
+            .ok()
+            .and_then(|terminal| Some((terminal.read(cx).task_spec().cloned()?, terminal)));
+        if let Some((spec, terminal)) = task {
+            if terminal.read(cx).task_status() == Some(workspace::ItemStatus::Running) {
+                let stopping = terminal.clone();
+                items.push(PickerItem {
+                    label: "Stop task".into(),
+                    detail: Some(spec.label.clone()),
+                    hint: None,
+                    accept: Rc::new(move |cx: &mut App| stopping.read(cx).stop_task()),
+                });
+            }
+            let label = spec.label.clone();
             items.push(PickerItem {
-                label: "Stop task".into(),
+                label: "Rerun task".into(),
                 detail: Some(spec.label.clone()),
                 hint: None,
-                accept: Rc::new(move |cx: &mut App| handle.read(cx).stop_task()),
+                accept: later(window, this.clone(), move |root, window, cx| {
+                    root.rerun_labelled(&label, window, cx)
+                }),
             });
         }
-        let label = spec.label.clone();
-        items.push(PickerItem {
-            label: "Rerun task".into(),
-            detail: Some(spec.label.clone()),
-            hint: None,
-            accept: later(window, this, move |root, window, cx| {
-                root.rerun_labelled(&label, window, cx)
-            }),
-        });
+        let entry = |label: &str, run: fn(&mut Root, EntityId, &mut Window, &mut Context<Root>)| {
+            PickerItem {
+                label: label.to_string(),
+                detail: None,
+                hint: None,
+                accept: later(window, this.clone(), move |root, window, cx| {
+                    run(root, item, window, cx)
+                }),
+            }
+        };
+        items.push(entry("Close", |root, item, window, cx| {
+            root.workspace
+                .update(cx, |ws, cx| ws.request_close_item(item, window, cx))
+        }));
+        items.push(entry("Close others", |root, item, window, cx| {
+            root.workspace
+                .update(cx, |ws, cx| ws.request_close_others(item, window, cx))
+        }));
+        items.push(entry("Close to the right", |root, item, window, cx| {
+            root.workspace
+                .update(cx, |ws, cx| ws.request_close_after(item, window, cx))
+        }));
+        items.push(entry("Split right", |root, item, window, cx| {
+            root.workspace
+                .update(cx, |ws, cx| ws.split_item_of(item, window, cx))
+        }));
+        if handle.path(cx).is_some() {
+            items.push(entry("Reveal in file tree", |root, item, window, cx| {
+                if let Some(path) = root
+                    .workspace
+                    .read(cx)
+                    .item_by_id(item, cx)
+                    .and_then(|i| i.path(cx))
+                {
+                    root.reveal_path(&path, window, cx)
+                }
+            }));
+            items.push(entry("Copy path", |root, item, _, cx| {
+                if let Some(path) = root
+                    .workspace
+                    .read(cx)
+                    .item_by_id(item, cx)
+                    .and_then(|i| i.path(cx))
+                {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                        path.display().to_string(),
+                    ));
+                }
+            }));
+        }
         let spec = PickerSpec {
-            placeholder: "Task".into(),
+            placeholder: handle.title(cx).to_string(),
             source: PickerSource::Static(items),
         };
         self.show_list_picker(spec, window, cx);

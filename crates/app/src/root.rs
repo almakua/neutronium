@@ -31,7 +31,8 @@ use terminal::{OpenPath, Terminal};
 use theme::{Config, SidebarPosition, Theme, metrics};
 use workspace::SavedItem;
 use workspace::{
-    Axis, DropZone, ItemFactory, ItemHandle, Open, PaneId, PathTints, Workspace, WorkspaceEvent,
+    Axis, DropZone, ItemFactory, ItemHandle, Open, PaneId, PathTints, TileStrip, Workspace,
+    WorkspaceEvent,
 };
 
 use crate::{
@@ -78,6 +79,8 @@ struct Overlay {
 
 pub struct Root {
     workspace: Entity<Workspace>,
+    // the tile strip above the panes
+    strip: Entity<TileStrip>,
     // the folders of this window, shown in the sidebar
     roots: Vec<PathBuf>,
     // the `.neutronium-workspace` the roots came from or were saved to
@@ -161,6 +164,7 @@ impl Root {
                         this.new_terminal(None, Some(*axis), window, cx)
                     }
                     WorkspaceEvent::TabMenu(item) => this.tab_menu(*item, window, cx),
+                    WorkspaceEvent::OpenReserve(paths) => this.open_reserve(paths, window, cx),
                 },
             ),
             // the git status may have changed while the window was in the background
@@ -198,8 +202,10 @@ impl Root {
         if let Some(hub) = reload::hub(cx) {
             subscriptions.push(cx.observe(&hub, |_, _, cx| cx.notify()));
         }
+        let strip = cx.new(|cx| TileStrip::new(workspace.clone(), cx));
         let mut this = Self {
             workspace,
+            strip,
             roots: Vec::new(),
             workspace_file: None,
             settings: None,
@@ -834,6 +840,37 @@ impl Root {
                 Err(err) => eprintln!("cannot open {}: {err}", path.display()),
             }
         }
+    }
+
+    // files dropped on the strip open as reserve tiles, files already open stay as they are
+    fn open_reserve(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        for path in paths.iter().filter(|p| p.is_file()) {
+            if self.workspace.read(cx).item_by_path(path, cx).is_some() {
+                continue;
+            }
+            match Editor::open(path, cx) {
+                Ok(editor) => self
+                    .workspace
+                    .update(cx, |ws, cx| ws.add_reserve(Box::new(editor), window, cx)),
+                Err(err) => eprintln!("cannot open {}: {err}", path.display()),
+            }
+        }
+    }
+
+    // shows the sidebar and reveals this file in the tree
+    fn reveal_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.sidebar_visible {
+            self.sidebar_visible = true;
+            state::update(cx, |state| state.sidebar_visible = true);
+        }
+        self.sidebar_tab = SidebarTab::Files;
+        self.schedule_session(cx);
+        if let Some(panel) = &self.panel {
+            panel.update(cx, |panel, cx| panel.reveal(path, cx));
+            let handle = panel.read(cx).focus_handle(cx);
+            window.focus(&handle);
+        }
+        cx.notify();
     }
 
     // reveals the focused editor's file in the tree when it changed
@@ -2733,6 +2770,7 @@ impl Render for Root {
                     .update(cx, |ws, cx| ws.request_quit(window, cx))
             }))
             .child(self.titlebar(&theme, cx))
+            .child(self.strip.clone())
             .child(
                 div()
                     .flex_1()

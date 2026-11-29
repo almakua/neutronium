@@ -8,17 +8,13 @@ pub enum Focus {
     Other,
 }
 
-// the text of the mode block: TERM, EDIT, vim's mode, or the kind of another item
-pub fn mode_block(focus: Focus, vim: Option<&str>, title: &str) -> String {
+// the text of the mode block: TERM, EDIT, vim's mode, or the tile kind of another item
+pub fn mode_block(focus: Focus, vim: Option<&str>, kind: &str) -> String {
     match focus {
         Focus::Terminal => "TERM".into(),
         Focus::Editor => vim.map_or("EDIT".into(), |mode| mode.to_string()),
-        Focus::Other => title
-            .split(|c: char| !c.is_alphanumeric())
-            .find(|word| !word.is_empty())
-            .map_or("VIEW".into(), |word| {
-                word.chars().take(8).collect::<String>().to_uppercase()
-            }),
+        Focus::Other if kind.is_empty() => "VIEW".into(),
+        Focus::Other => kind.to_uppercase(),
     }
 }
 
@@ -62,13 +58,12 @@ mod tests {
 
     #[test]
     fn the_mode_block_follows_the_focus() {
-        assert_eq!(mode_block(Focus::Terminal, None, "zsh"), "TERM");
-        assert_eq!(mode_block(Focus::Editor, None, "a.rs"), "EDIT");
-        assert_eq!(mode_block(Focus::Editor, Some("NORMAL"), "a.rs"), "NORMAL");
-        assert_eq!(mode_block(Focus::Other, None, "Settings"), "SETTINGS");
-        assert_eq!(mode_block(Focus::Other, None, "Diff: a.rs"), "DIFF");
+        assert_eq!(mode_block(Focus::Terminal, None, "term"), "TERM");
+        assert_eq!(mode_block(Focus::Editor, None, "rust"), "EDIT");
+        assert_eq!(mode_block(Focus::Editor, Some("NORMAL"), "rust"), "NORMAL");
+        assert_eq!(mode_block(Focus::Other, None, "conf"), "CONF");
+        assert_eq!(mode_block(Focus::Other, None, "diff"), "DIFF");
         assert_eq!(mode_block(Focus::Other, None, ""), "VIEW");
-        assert_eq!(mode_block(Focus::Other, None, "Configuration"), "CONFIGUR");
     }
 
     #[test]
