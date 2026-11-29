@@ -73,6 +73,29 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 8.2 done: `neu <dir>` still opens a new window even if a rootless one exists
 - Phase 9 done: tests found by tree-sitter tree walk, go test -v text parsing, task links need cmd+click, all test runs share one "tests" tab, just recipes only parsed (just not installed)
 
+## Phase 10: Vim mode (current)
+
+Off by default: `vim_mode = true` in config, toggle in Settings and command palette, hot reloaded. All vim logic (mode state machine, key parser with counts/registers/operators/motions/text objects, ex command parser, mapping resolution) in a gpui free `vim` crate operating on the editor's buffer/selection model, heavily unit tested with "before|cursor / keys / after" style cases
+
+1. **Modes**: normal, insert, replace (`R`), visual, visual line, visual block, operator pending, command line. Cursor shape per mode (block in normal/visual, beam in insert, underline in replace and operator pending), mode shown in the status bar (and `recording @q`). Esc and ctrl+[ return to normal; when not in vim mode the editor is unchanged
+2. **Motions**: `h j k l`, `w W b B e E ge gE`, `0 ^ $ g_`, `gg G {count}G`, `f F t T ; ,`, `%`, `{ }`, `( )`, `H M L`, `*` `#` `n N`, `/` `?` search (reusing editor find, highlights), marks `m{a-z}` and `` ` `` `'`, jumps ctrl+o / ctrl+i (shared with the phase 7 navigation stack), `gd` `gD` (LSP definition), `K` (hover), soft wrap aware `gj gk`
+3. **Operators**: `d c y > < = gu gU g~ !`(skip `!`), with motions, counts and text objects; `dd cc yy >> <<`, `D C Y`, `x X s S r`, `p P` (linewise vs charwise), `J gJ`, `u` ctrl+r undo/redo grouped like vim (one insert session is one undo step), `.` repeat (records the last change including inserted text), `~`, ctrl+a ctrl+x on numbers, `=` uses LSP format range when available
+4. **Text objects**: `iw aw iW aW is as ip ap`, quotes `i" a" i' a' i` a``, brackets `i( a( ib i[ a[ i{ a{ iB i< a<`, tags `it at` (tree-sitter when available), arguments `ia aa` (tree-sitter)
+5. **Registers**: unnamed, `"a-z` (uppercase appends), `"0` yank, `"1-9` delete history, `"-` small delete, `"+` `"*` system clipboard, `"_` black hole, `".` `":` `"/`; config `vim_use_system_clipboard = false` to make the unnamed register the clipboard
+6. **Macros**: `q{reg}` record, `@{reg}`, `@@`, counts
+7. **Visual**: all motions extend, `o` swaps ends, operators apply, visual block insert/append `I A` across lines, `gv` reselect
+8. **Ex commands**: `:w :q :wq :x :q! :wa :qa :e {file} :sp :vs :bn :bp :{line} :noh`, ranges (`%`, `.`, `$`, `'<,'>`, `n,m`, `+n`, marks), `:s/pat/rep/flags` (g, i, c with confirm), `:g/pat/cmd` and `:v`, `:norm {keys}`, `:sort` (with `u`, `n`, `i`), `:d :y :m :t :>  :<`, `:set` for a few options (`wrap`, `nu` toggles a no op, `ic`), command history up/down, tab completion for commands and file paths. Rendered as a command line overlay at the bottom of the editor
+9. **Surround** (vim-surround): `ys{motion}{char}`, `yss`, `cs{old}{new}`, `ds{char}`, visual `S{char}`; pairs `( ) [ ] { } < >` with the spacing convention (opening adds spaces), quotes, tags `t`
+10. **Jump labels** (easymotion style): `s{char}{char}` (sneak like) or `gs` then two chars shows labels over visible matches in the focused editor; typing a label jumps (works as a motion for operators too). Theme slot for label colors
+11. **User mappings**: `[vim]` section in config: `nmap`, `imap`, `vmap`, `omap` tables (e.g. `imap = { "jk" = "<esc>" }`, `nmap = { "<leader>w" = ":w<cr>" }`), `leader = " "`, timeout 300ms for ambiguous prefixes (`vim_timeout_ms`), recursive vs `noremap` variants (`nnoremap`...), mapping to palette actions with `"<action>workspace::SplitRight"`
+12. **Integration**: works with multi cursor (operators and motions apply per cursor, like Zed), completion popup (insert mode only, esc closes popup first), snippets tab stops, find bar, IME in insert mode, cmd shortcuts keep working in all modes; terminal panes unaffected
+13. README section and a vim cheat sheet command
+
+### Acceptance
+
+- typical editing sessions work: `ciw`, `dap`, `.` repeat, `ci(`, visual block insert, macros, `:%s/a/b/g`, `:g/foo/d`, `:norm A;`, surround, jump labels, `jk` mapping, leader mappings
+- with `vim_mode = false` nothing changes; clippy clean; hundreds of unit tests in the `vim` crate
+
 ## Phase 9: Tasks and tests
 
 Detection, task model, variable expansion, output problem matchers and test result parsing in a gpui free `tasks` crate, unit tested on fixture projects
