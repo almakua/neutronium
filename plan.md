@@ -72,6 +72,24 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 8.1 done: nerd symbols as fallback everywhere, default font first installed Nerd Font Mono, titlebar filler areas zoom on double click
 - Phase 8.2 done: `neu <dir>` still opens a new window even if a rootless one exists
 
+## Phase 9: Tasks and tests (current)
+
+Detection, task model, variable expansion, output problem matchers and test result parsing in a gpui free `tasks` crate, unit tested on fixture projects
+
+1. **Task sources**: auto detection per root (cached, refreshed by the watcher when the manifest changes): Cargo (`cargo build`, `run`, `test`, `clippy`, `check`, per workspace member and per `[[bin]]`/example), `package.json` scripts (runner picked by lockfile: npm, pnpm, yarn, bun), `Makefile` targets (parse `^target:` lines skipping special/pattern targets), `justfile` recipes (`just --summary` if `just` installed), Python (`pytest`, plus `python -m <module>` for `__main__.py`), Go (`go build ./...`, `go test ./...`, `go run .` where `main` package). User tasks in `.neutronium/tasks.toml` (`[[task]] label, command, args, cwd, env, problem_matcher`) override detected ones with the same label. Variables: `${file}`, `${fileDirname}`, `${relativeFile}`, `${root}`, `${line}`, `${selectedText}`, `${env:NAME}`
+2. **Running**: task picker cmd+shift+r (shared picker, recent tasks first, source shown as a badge); each task runs in a real terminal (phase 3) opened with the phase 6.1 rule as a new pane split right of the active editor pane or reusing that task's previous terminal tab when it exists (rerun clears it); the terminal title shows the task label and a status dot (running, success, failed with exit code). Rerun last task cmd+alt+r, stop running task from the tab context and command palette. Tasks run through the user's login shell so PATH matches
+3. **Clickable errors**: problem matchers for rustc/cargo (`--> path:line:col`), Go, TypeScript/tsc/eslint, Python tracebacks and pytest, generic `path:line:col: message`; matched locations are underlined and clickable in the terminal (extend phase 3 link detection with task specific matchers) and collected into the diagnostics list (source "task", cleared on rerun), so F8 jumps through them
+4. **Test discovery in the editor**: tree-sitter queries find tests: Rust `#[test]`/`#[tokio::test]` fns and `mod tests`, Python `test_*` functions and `Test*` classes (pytest), Go `func TestXxx(t *testing.T)`, JS/TS `test(`/`it(`/`describe(` calls. Gutter ▶ button on each (run), context menu run/debug placeholder (debug comes in phase 12); commands "Run test at cursor" (`cmd+alt+t`), "Run tests in file", "Run all tests"
+5. **Test commands**: build the right command per framework: `cargo test -p <pkg> <path::to::test> -- --exact`, `pytest path::Class::test`, `go test ./pkg -run '^TestXxx$'`, vitest/jest `-t "<name>" <file>` (detect from package.json deps)
+6. **Test results**: parse results when possible (cargo test output lines `test x ... ok|FAILED`, pytest `-rA` summary or `--junitxml` to a temp file, `go test -json`, vitest/jest `--reporter=json` to a temp file) and show: gutter ▶ turns into ✓/✗ with the last result, a "Tests" sidebar tab listing tests from the last runs grouped by file with status, duration and failure output (click opens location, rerun buttons, filter failed only). Rerun last test run cmd+alt+shift+t
+7. Theme slots for task/test status colors; README section; command palette entries for everything
+
+### Acceptance
+
+- on this repo: cargo tasks detected, run in a terminal pane, rustc errors clickable and in diagnostics, ▶ on a `#[test]` runs only that test and shows ✓/✗, Tests tab lists results
+- fixture projects in the scratchpad for Python (pytest), Go, JS/TS (vitest or jest if installable locally via npm in the fixture, else parsing tests only), Makefile and justfile detected and runnable where the tool exists
+- clippy clean, unit tests for detection, variable expansion, matchers, command building, result parsing
+
 ## Phase 8.2: Keys
 
 1. **cmd+t**: opens an untitled editor as a new tab in the target pane (phase 6.1 rule 3 without the already open check), same as the current cmd+n behavior
