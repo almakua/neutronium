@@ -622,6 +622,27 @@ fn paint_deco(deco: Deco, frame: &Frame, window: &mut Window, cx: &mut gpui::App
             shadows,
         } => window.paint_shadows(bounds, radius.into(), &shadows),
         Deco::Path(path, color) => window.paint_path(path, color),
+        Deco::Symbol {
+            bounds,
+            text,
+            size,
+            color,
+        } => {
+            let run = TextRun {
+                len: text.len(),
+                font: theme::fonts::display_font(),
+                color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let shaped = window.text_system().shape_line(text, size, &[run], None);
+            let origin = point(
+                bounds.origin.x + (bounds.size.width - shaped.width) / 2.,
+                bounds.origin.y + (bounds.size.height - frame.line_h) / 2.,
+            );
+            shaped.paint(origin, frame.line_h, window, cx).ok();
+        }
         Deco::Text {
             origin,
             text,

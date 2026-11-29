@@ -8,8 +8,9 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, FocusHandle,
-    Focusable, Pixels, Point, SharedString, Subscription, Task, UTF16Selection, Window, point, px,
+    App, AppContext, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, Pixels, Point, SharedString, Subscription, Task, UTF16Selection,
+    Window, point, px,
 };
 use theme::Config;
 use workspace::Item;
@@ -25,6 +26,21 @@ use crate::{
     selection::{Selection, SelectionSet},
     wrap::WrapMap,
 };
+
+// the tether chip of the header was clicked, the app focuses the terminal block
+pub struct TetherFocus;
+
+impl EventEmitter<TetherFocus> for Editor {}
+
+impl Editor {
+    // sets or clears the label of the tether chip in the pane header
+    pub fn set_tether(&mut self, label: Option<String>, cx: &mut Context<Self>) {
+        if self.tether != label {
+            self.tether = label;
+            cx.notify();
+        }
+    }
+}
 
 // buffer version, cursor offset and the pair found there
 pub(crate) type BracketCache = (u64, usize, Option<(usize, usize)>);
@@ -43,6 +59,8 @@ pub struct Editor {
     pub(crate) scroll_lock: crate::scroll_lock::AxisLock,
     pub(crate) wrap: WrapMap,
     pub(crate) soft_wrap: bool,
+    // `tethered · zsh block 3`, set while the editor belongs to a terminal block
+    pub(crate) tether: Option<String>,
     // bounds of the text view and glyph metrics, refreshed every frame
     pub(crate) bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) char_w: Pixels,
@@ -115,6 +133,7 @@ impl Editor {
             scroll_lock: Default::default(),
             wrap: WrapMap::default(),
             soft_wrap: config.soft_wrap,
+            tether: None,
             bounds: Rc::default(),
             char_w: px(8.),
             gutter_w: px(48.),
@@ -463,12 +482,11 @@ impl Editor {
         let mut set = self.selections.clone();
         for s in self.selections.items() {
             let (row, x) = self.wrap.offset_to_row(&text, s.head);
-            let target = row as isize + rows;
-            if target < 0 || target as usize >= self.wrap.row_count(&text) {
+            let Some(target) = self.wrap.step_rows(row, rows, self.wrap.row_count(&text)) else {
                 continue;
-            }
+            };
             let goal = s.goal.unwrap_or(x);
-            let to = self.wrap.row_to_offset(&text, target as usize, goal);
+            let to = self.wrap.row_to_offset(&text, target, goal);
             set.add(Selection {
                 anchor: to,
                 head: to,
@@ -900,6 +918,14 @@ impl Item for Editor {
     }
 
     // a file backed editor can be viewed twice, an untitled one stays alone
+    fn tether_label(&self, _: &App) -> Option<String> {
+        self.tether.clone()
+    }
+
+    fn tether_focus(&mut self, cx: &mut Context<Self>) {
+        cx.emit(TetherFocus);
+    }
+
     fn duplicate(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Self>> {
         self.buffer.read(cx).path()?;
         let buffer = self.buffer.clone();

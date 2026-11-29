@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyElement, App, Hsla, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Hsla, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, prelude::*, px,
+};
 use theme::{Theme, metrics};
 
 use crate::{ItemHandle, PtyInfo, StripTile, strip::tile_accent};
@@ -116,6 +119,25 @@ pub(crate) fn pane_header(
         .when(item.is_dirty(cx), |d| {
             d.child(div().text_color(theme.git_modified).child("\u{25cf}"))
         })
+        .child(div().flex_1())
+        .children(item.tether_label(cx).map(|label| {
+            let handle = item.boxed_clone();
+            div()
+                .id("tether-chip")
+                .flex_none()
+                .whitespace_nowrap()
+                .px(px(9.))
+                .py(px(1.))
+                .rounded_full()
+                .border_1()
+                .border_dashed()
+                .border_color(theme::with_alpha(theme.focus, 0.4))
+                .text_size(px(11.))
+                .text_color(theme.focus)
+                .cursor_pointer()
+                .on_click(move |_, _, cx| handle.tether_focus(cx))
+                .child(label)
+        }))
         .into_any_element()
 }
 

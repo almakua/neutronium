@@ -28,7 +28,7 @@ iconutil -c icns "$iconset" -o "$work/Neutronium.icns"
 # bundle
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp target/release/neutronium target/release/neu "$app/Contents/MacOS/"
+cp target/release/neutronium target/release/neu target/release/nv "$app/Contents/MacOS/"
 cp "$work/Neutronium.icns" "$app/Contents/Resources/"
 sed "s/@VERSION@/$version/g" packaging/Info.plist > "$app/Contents/Info.plist"
 codesign --force --deep -s - "$app"

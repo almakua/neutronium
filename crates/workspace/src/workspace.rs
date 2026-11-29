@@ -394,6 +394,25 @@ impl Workspace {
         );
     }
 
+    // the item with this origin id, shown or not
+    pub fn item_by_origin(&self, origin: u64, cx: &App) -> Option<Box<dyn ItemHandle>> {
+        self.layout
+            .items()
+            .find(|(_, item)| item.handle.origin_id(cx) == Some(origin))
+            .map(|(_, item)| item.handle.boxed_clone())
+    }
+
+    // shows and focuses the tab of this item, false when it is not open here
+    pub fn focus_item(
+        &mut self,
+        id: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let found = self.layout.find(|item| item.handle.item_id() == id);
+        self.reveal_found(found, true, true, window, cx)
+    }
+
     // true when a terminal with this origin id is open here
     pub fn has_origin(&self, origin: u64, cx: &App) -> bool {
         self.layout

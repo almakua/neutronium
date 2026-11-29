@@ -8,7 +8,7 @@ use std::{
 
 use editor::{
     Editor, Mark, PickerItem, PickerSource, PickerSpec, RunRequest, Severity, TaskProblem,
-    TestMarks,
+    TestFailure, TestMarks,
 };
 use gpui::{App, AppContext, Context, Entity, EntityId, Subscription, WeakEntity, Window};
 use tasks::{Lang, Level, Outcome, Scope, TestCase, TestRun};
@@ -62,6 +62,8 @@ pub(super) struct RunnerState {
 pub(super) struct Analysis {
     problems: Vec<TaskProblem>,
     tests: Option<Vec<TestEntry>>,
+    // failed cargo tests with their places and the names that passed
+    failures: Option<(Vec<TestFailure>, Vec<String>)>,
 }
 
 fn severity(level: Level) -> Severity {
@@ -90,6 +92,7 @@ fn word_len(text: &str, line: usize, col: usize) -> usize {
 pub(super) fn analyze(spec: &TaskSpec, output: &str, test: Option<&PendingTest>) -> Analysis {
     let lines: Vec<String> = output.lines().map(str::to_string).collect();
     let mut texts: HashMap<PathBuf, String> = HashMap::new();
+    let cargo_test = test.is_some_and(|t| t.run.framework == tasks::Framework::Cargo);
     let problems = tasks::scan(spec.matcher, &lines)
         .into_iter()
         .filter_map(|p| {
@@ -106,7 +109,13 @@ pub(super) fn analyze(spec: &TaskSpec, output: &str, test: Option<&PendingTest>)
                 message: p.message,
             })
         })
+        // the card of a failed test replaces the plain panic problem
+        .filter(|p: &TaskProblem| !(cargo_test && p.message.starts_with("panicked")))
         .collect();
+    let failures = cargo_test.then(|| {
+        let report = tasks::parse_report(output);
+        crate::testdiag::failures_of(&report, &spec.cwd, std::slice::from_ref(&spec.root))
+    });
     let tests = test.map(|test| {
         let json = test.run.json_out.as_ref().and_then(|path| {
             let text = std::fs::read_to_string(path).ok();
@@ -126,7 +135,11 @@ pub(super) fn analyze(spec: &TaskSpec, output: &str, test: Option<&PendingTest>)
             })
             .collect()
     });
-    Analysis { problems, tests }
+    Analysis {
+        problems,
+        tests,
+        failures,
+    }
 }
 
 // the language a root is most likely tested in
@@ -512,6 +525,9 @@ impl Root {
     ) {
         if let Some(store) = &self.lsp {
             store.update(cx, |s, cx| s.set_task_problems(analysis.problems, cx));
+            if let Some((failed, passed)) = analysis.failures {
+                store.update(cx, |s, cx| s.update_test_failures(failed, &passed, cx));
+            }
         }
         let (Some(test), Some(fresh)) = (test, analysis.tests) else {
             return;

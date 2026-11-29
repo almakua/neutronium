@@ -79,8 +79,9 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 12.1 done: fonts in `crates/theme/assets/fonts`, no rounded clipping in gpui (mantle panes bleed ~3px at the bottom corners), font size stays 13 with 1.5 line height, sidebar hidden by default
 - Phase 12.2 done: `Cargo.toml` symbol is `Cr` (rule gives no `Cg`), short stems fall back to extension letters, strip spans the window above sidebar and panes, no auto scroll to the active tile, tile menu is the shared picker
 - Phase 12.3 done: marks stored as private OSC 8 links on grid cells (`neutronium-mark:A|B:<id>`) instead of stream splitting, C and D only in a shared table, mouse reporting apps use the plain grid, `PROMPT_EOL_MARK` not stripped, focused prompt glow, bash and zsh autosuggest not verified live
+- Phase 12.4 done: no `NEUTRONIUM_BLOCK` (tether uses the request origin and the terminal running block), `nv -t` opens a tab in the editor pane, tether only for the first newly opened file, tether card, chip and diagnostic row not yet checked on screen
 
-## Phase 12: UI redesign (current)
+## Phase 12: UI redesign
 
 Source of truth: `mockup/NEUTRONIUM_UI_SPEC.md` (values), `mockup/neutronium-full.png` and detail crops (look), `mockup/neutronium-reference.html` (exact CSS). Section numbers below (§) refer to the spec. Executed as four sub phases, each one built, reviewed and committed before the next. Deviations from the spec decided with the user:
 

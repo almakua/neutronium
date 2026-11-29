@@ -198,7 +198,7 @@ The Window menu lists the open windows by title (the workspace name, the folder,
 
 ## Packaging
 
-`scripts/make-app.sh` builds the release binaries and assembles `dist/Neutronium.app` (`neutronium` and `neu` in `Contents/MacOS`, icon from `packaging/icon.svg`, `packaging/Info.plist` with text, folder and workspace document types for "Open With"), signs it ad hoc and makes `dist/Neutronium.dmg` with the app and an Applications link. Move the app to `/Applications`, then `neu --install` inside the bundle links its `neu` into `/usr/local/bin` (or `~/.local/bin`). The release profile uses thin LTO and `panic = "abort"`.
+`scripts/make-app.sh` builds the release binaries and assembles `dist/Neutronium.app` (`neutronium`, `neu` and `nv` in `Contents/MacOS`, icon from `packaging/icon.svg`, `packaging/Info.plist` with text, folder and workspace document types for "Open With"), signs it ad hoc and makes `dist/Neutronium.dmg` with the app and an Applications link. Move the app to `/Applications`, then `neu --install` inside the bundle links its `neu` and `nv` into `/usr/local/bin` (or `~/.local/bin`). The release profile uses thin LTO and `panic = "abort"`.
 
 ## Language servers
 
@@ -297,7 +297,7 @@ Theme slots: `task_running`, `task_success`, `task_failed`
 
 ## neu
 
-`neu` talks to the running Neutronium through a Unix socket (`~/Library/Application Support/neutronium/neu.sock`). Integrated terminals have it on `PATH` and know their instance through `NEUTRONIUM_SOCKET` and `NEUTRONIUM_TERMINAL_ID`.
+`neu` talks to the running Neutronium through a Unix socket (`~/Library/Application Support/neutronium/neu.sock`). Integrated terminals have it (and `nv`) on `PATH` and know their instance through `NEUTRONIUM_SOCKET` and `NEUTRONIUM_TERMINAL_ID`.
 
 ```sh
 neu src/main.rs:42:7      # tab of the editor pane, at line 42 column 7
@@ -310,6 +310,16 @@ neu --add ../lib          # add a folder to this window's workspace
 ```
 
 `-t` is kept as an alias of the default. Outside Neutronium `neu` opens files in the running instance, or starts `neutronium` when none answers. A path that does not exist opens an empty buffer that is created on save. Running `neutronium <paths>` while an instance is open forwards the paths to it.
+
+## nv and tethers
+
+`nv` is the same binary as `neu` under another name (argv[0] decides, a link or a copy works). It sits next to `neu` on the terminal `PATH`, in the app bundle, and `neu --install` links both. Run from a terminal, `nv src/osc.rs:89` opens the file in a split next to it (bonded), `nv -t file` opens it as a tab of the editor pane instead, `-w` waits.
+
+When the shell integration is active the editor is tethered to the command block that ran `nv`: the block gets a hollow node, `instant` and `editor` on its meta line and a card under the command with the tile badge, `file:line`, `bonded as tile N, tethered to this block` (or `opened as tile N`) and a `focus` button that shows the editor. The editor header shows a dashed chip `tethered · zsh block N`, a click focuses the terminal and scrolls to the block. Closing the editor turns the card text into `closed`. Tethers are not saved in the session. The block is the command the terminal is running when the request arrives, so nothing has to be exported by the shell.
+
+## Test diagnostics
+
+The output of `cargo test` (a terminal block whose command contains `test` or `nextest`, or a run from the tests panel) is read for failures: the test name, the `panicked at path:line:col` place, the message and the `left` and `right` values. Each failure becomes an error diagnostic with the source `test` in the editors of that file, also in files opened later: the line gets the red background and a card under it with `test failed`, the test name and the message, `left` and `right` values in green. They count in the problems bar and the status bar. A failure goes away when the same test passes in a later run or when its line is edited. The card is part of the editor layout (rows between lines), so scrolling, clicks, cursor movement and soft wrap treat it as part of the line above.
 
 ## Vim mode
 

@@ -29,6 +29,7 @@ use lsp::{
 use serde_json::{Value, json};
 
 use super::diagnostics::{Diag, Severity, resolve_diagnostics};
+use super::testrow::{TEST_SOURCE, TestFailure, encode, follow_edits};
 use crate::{
     Buffer, BufferEvent,
     change::{Bias, transform_offset},
@@ -39,6 +40,11 @@ pub type ServerKey = (&'static str, PathBuf);
 // the key task problems are stored under, next to the ones of servers
 fn task_key() -> ServerKey {
     ("task", PathBuf::new())
+}
+
+// the key failed tests are stored under
+fn test_key() -> ServerKey {
+    ("test", PathBuf::new())
 }
 
 // the key of files followed without a server
@@ -172,6 +178,8 @@ pub struct LspStore {
     raw_diags: HashMap<PathBuf, HashMap<ServerKey, Vec<Diagnostic>>>,
     // files that hold problems found in task output
     task_paths: HashSet<PathBuf>,
+    // failed tests of the last runs, they follow edits of their file
+    test_failures: Vec<TestFailure>,
     noticed: HashSet<&'static str>,
     pub diag_generation: u64,
     quitting: bool,
@@ -310,6 +318,7 @@ impl LspStore {
             docs: HashMap::new(),
             raw_diags: HashMap::new(),
             task_paths: HashSet::new(),
+            test_failures: Vec::new(),
             noticed: HashSet::new(),
             diag_generation: 0,
             quitting: false,
@@ -492,6 +501,78 @@ impl LspStore {
                 .or_default()
                 .insert(task_key(), diags);
             self.task_paths.insert(path);
+        }
+        let open: Vec<EntityId> = self
+            .docs
+            .iter()
+            .filter(|(_, d)| touched.contains(&d.path))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in open {
+            self.resolve_doc_diagnostics(id, cx);
+        }
+        self.diag_generation += 1;
+        cx.emit(LspEvent::DiagnosticsChanged);
+    }
+
+    // failed tests show up like diagnostics. Failures of tests that ran again are replaced,
+    // the ones of tests that passed now are dropped, the rest stay while their line is intact
+    pub fn update_test_failures(
+        &mut self,
+        failed: Vec<TestFailure>,
+        passed: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        self.test_failures.retain(|f| {
+            !passed.contains(&f.test)
+                && !failed.iter().any(|n| n.test == f.test && n.path == f.path)
+        });
+        self.test_failures.extend(failed);
+        self.publish_test_failures(cx);
+    }
+
+    pub fn clear_test_failures(&mut self, cx: &mut Context<Self>) {
+        if !self.test_failures.is_empty() {
+            self.test_failures.clear();
+            self.publish_test_failures(cx);
+        }
+    }
+
+    pub fn test_failures(&self) -> &[TestFailure] {
+        &self.test_failures
+    }
+
+    fn publish_test_failures(&mut self, cx: &mut Context<Self>) {
+        let mut touched: HashSet<PathBuf> = HashSet::new();
+        for (path, per_server) in self.raw_diags.iter_mut() {
+            if per_server.remove(&test_key()).is_some() {
+                touched.insert(path.clone());
+            }
+        }
+        self.raw_diags
+            .retain(|_, per_server| !per_server.is_empty());
+        for f in &self.test_failures {
+            let start = types::Position::new(
+                f.line.saturating_sub(1) as u32,
+                f.col.saturating_sub(1) as u32,
+            );
+            self.raw_diags
+                .entry(f.path.clone())
+                .or_default()
+                .entry(test_key())
+                .or_default()
+                .push(Diagnostic {
+                    range: types::Range::new(
+                        start,
+                        types::Position::new(start.line, start.character + 1),
+                    ),
+                    severity: Some(types::DiagnosticSeverity::ERROR),
+                    source: Some(TEST_SOURCE.into()),
+                    code: Some(types::NumberOrString::String(f.test.clone())),
+                    message: encode(f),
+                    ..Default::default()
+                });
+            touched.insert(f.path.clone());
         }
         let open: Vec<EntityId> = self
             .docs
@@ -703,7 +784,10 @@ impl LspStore {
                 };
                 let server = self.servers.get(&doc.key);
                 let uri = lsp::uri::from_path(&doc.path);
+                let path = doc.path.clone();
+                let mut tests_moved = false;
                 for a in applied {
+                    tests_moved |= follow_edits(&mut self.test_failures, &path, &a.lines);
                     for diag in &mut doc.diags {
                         let start = transform_offset(diag.range.start, &a.spans, Bias::After);
                         let end = transform_offset(diag.range.end, &a.spans, Bias::Before);
@@ -727,6 +811,9 @@ impl LspStore {
                             },
                         );
                     }
+                }
+                if tests_moved {
+                    self.publish_test_failures(cx);
                 }
                 cx.emit(LspEvent::DiagnosticsChanged);
             }
@@ -1481,6 +1568,60 @@ mod tests {
         let diags = store.read_with(cx, |s, _| s.diagnostics(buffer.entity_id()).to_vec());
         assert_eq!(diags[0].message, "second");
         store.update(cx, |s, cx| s.set_task_problems(Vec::new(), cx));
+        assert!(store.read_with(cx, |s, _| s.diagnostics(buffer.entity_id()).is_empty()));
+        assert_eq!(store.read_with(cx, |s, _| s.counts()), (0, 0));
+    }
+
+    #[gpui::test]
+    fn test_failures_follow_edits_and_clear_when_the_test_passes(cx: &mut TestAppContext) {
+        let (store, _notices) = setup(cx, &["definitely-not-installed-lsp"]);
+        let buffer = open(cx, &store, "f.rs");
+        let path = buffer.read_with(cx, |b, _| b.path().unwrap().to_path_buf());
+        // a two line file so a line can be added above the failure
+        buffer.update(cx, |b, cx| {
+            b.replace_ranges(&[(12..12, "\nlet x = 1;".to_string())], cx)
+        });
+        let failure = |test: &str, line: usize| TestFailure {
+            path: path.clone(),
+            test: test.into(),
+            line,
+            col: 1,
+            message: "boom".into(),
+            left: Some("1".into()),
+            right: Some("2".into()),
+        };
+        store.update(cx, |s, cx| {
+            s.update_test_failures(vec![failure("a", 2), failure("b", 1)], &[], cx)
+        });
+        let diags = store.read_with(cx, |s, _| s.diagnostics(buffer.entity_id()).to_vec());
+        assert_eq!(diags.len(), 2);
+        assert!(diags.iter().all(|d| d.source.as_deref() == Some("test")));
+        assert_eq!(diags[1].code.as_deref(), Some("a"));
+        assert_eq!(diags[1].message, "boom\nleft: 1\nright: 2");
+        assert_eq!(store.read_with(cx, |s, _| s.counts()), (2, 0));
+        // a line inserted at the top drops b (its line is touched) and moves a down
+        buffer.update(cx, |b, cx| {
+            b.replace_ranges(&[(0..0, "// new\n".to_string())], cx)
+        });
+        let lines: Vec<usize> = store.read_with(cx, |s, _| {
+            s.test_failures().iter().map(|f| f.line).collect()
+        });
+        assert_eq!(lines, [3]);
+        buffer.update(cx, |b, cx| {
+            b.replace_ranges(&[(21..21, "x".to_string())], cx)
+        });
+        let kept: Vec<String> = store.read_with(cx, |s, _| {
+            s.test_failures().iter().map(|f| f.test.clone()).collect()
+        });
+        assert!(kept.is_empty());
+        // a passing run clears the rest
+        store.update(cx, |s, cx| {
+            s.update_test_failures(vec![failure("a", 3)], &[], cx)
+        });
+        assert_eq!(store.read_with(cx, |s, _| s.counts()), (1, 0));
+        store.update(cx, |s, cx| {
+            s.update_test_failures(Vec::new(), &["a".to_string()], cx)
+        });
         assert!(store.read_with(cx, |s, _| s.diagnostics(buffer.entity_id()).is_empty()));
         assert_eq!(store.read_with(cx, |s, _| s.counts()), (0, 0));
     }

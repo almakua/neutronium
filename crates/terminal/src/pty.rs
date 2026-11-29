@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::Instant,
 };
@@ -34,6 +34,8 @@ pub struct Shared {
     pub integrated: AtomicBool,
     // grows with every mark, tells the view to look at the grid again
     pub mark_seq: AtomicU64,
+    // commands started so far
+    ran: AtomicU32,
     epoch: Instant,
     // a wakeup is already queued for the view
     wake_pending: AtomicBool,
@@ -46,6 +48,7 @@ impl Default for Shared {
             marks: Mutex::new(HashMap::new()),
             integrated: AtomicBool::new(false),
             mark_seq: AtomicU64::new(0),
+            ran: AtomicU32::new(0),
             epoch: Instant::now(),
             wake_pending: AtomicBool::new(false),
         }
@@ -63,6 +66,16 @@ impl Shared {
 
     pub fn mark_info(&self, id: u32) -> Option<MarkInfo> {
         self.marks.lock().unwrap().get(&id).cloned()
+    }
+
+    // the command that runs now: its mark id and its sequence number
+    pub fn running_block(&self) -> Option<(u32, u32)> {
+        let marks = self.marks.lock().unwrap();
+        marks
+            .iter()
+            .filter(|(_, m)| m.started_ms.is_some() && m.ended_ms.is_none())
+            .filter_map(|(id, m)| Some((*id, m.seq?)))
+            .max_by_key(|(_, seq)| *seq)
     }
 
     fn apply(&self, event: OscEvent, last_cwd: &mut Option<PathBuf>) {
@@ -91,6 +104,7 @@ impl Shared {
             OscEvent::Mark(MarkKind::Command, id) => {
                 if let Some(info) = self.marks.lock().unwrap().get_mut(&id) {
                     info.started_ms = Some(now);
+                    info.seq = Some(self.ran.fetch_add(1, Ordering::SeqCst) + 1);
                 }
                 self.mark_seq.fetch_add(1, Ordering::SeqCst);
             }
@@ -236,5 +250,33 @@ impl EventedPty for ScanPty {
 impl OnResize for ScanPty {
     fn on_resize(&mut self, size: WindowSize) {
         self.pty.on_resize(size)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn running_block_is_the_command_between_c_and_d() {
+        let shared = Shared::default();
+        let mut cwd = None;
+        assert_eq!(shared.running_block(), None);
+        shared.apply(OscEvent::Mark(MarkKind::Prompt, 0), &mut cwd);
+        assert_eq!(shared.running_block(), None);
+        shared.apply(OscEvent::Mark(MarkKind::Command, 0), &mut cwd);
+        assert_eq!(shared.running_block(), Some((0, 1)));
+        shared.apply(
+            OscEvent::End {
+                id: 0,
+                exit: Some(0),
+            },
+            &mut cwd,
+        );
+        assert_eq!(shared.running_block(), None);
+        // the next command gets the next sequence number
+        shared.apply(OscEvent::Mark(MarkKind::Prompt, 1), &mut cwd);
+        shared.apply(OscEvent::Mark(MarkKind::Command, 1), &mut cwd);
+        assert_eq!(shared.running_block(), Some((1, 2)));
     }
 }

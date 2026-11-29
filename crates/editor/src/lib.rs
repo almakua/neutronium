@@ -4,6 +4,7 @@ mod buffer;
 mod change;
 mod comment;
 mod conflicts;
+mod diag_row;
 mod edit;
 mod editor;
 mod find;
@@ -35,7 +36,7 @@ pub use actions::{
 };
 pub use actions::{ToggleVimMode, VimCheatSheet};
 pub use buffer::{Buffer, BufferEvent};
-pub use editor::Editor;
+pub use editor::{Editor, TetherFocus};
 pub use find::{SearchOptions, build as build_search};
 pub use gitmarks::git_changed;
 pub use highlight::highlight_lines;
@@ -45,9 +46,9 @@ pub use intel::{
     GoToImplementation, GoToTypeDefinition, LspEvent, LspStore, NavigateBack, NavigateForward,
     NextDiagnostic, PickerItem, PickerSource, PickerSpec, PrevDiagnostic, RenameSymbol,
     ServerState, ServerStatus, Severity, ShowDiagnostics, ShowHover, Target, TaskProblem,
-    ToggleInlayHints, TriggerCompletion, WorkspaceSymbols, config_changed as lsp_config_changed,
-    init_store as init_lsp, popup_actions_namespace, relative_to, severity_by_path,
-    workspace_symbols,
+    TestFailure, ToggleInlayHints, TriggerCompletion, WorkspaceSymbols,
+    config_changed as lsp_config_changed, init_store as init_lsp, popup_actions_namespace,
+    relative_to, severity_by_path, workspace_symbols,
 };
 pub use testrun::{Mark, RunBus, RunRequest, TestMarks, run_bus};
 pub use text::Text;

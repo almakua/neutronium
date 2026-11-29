@@ -7,7 +7,9 @@ mod session;
 mod settings;
 mod state;
 mod status;
+mod testdiag;
 mod tests_panel;
+mod tether;
 mod windows;
 
 use std::{

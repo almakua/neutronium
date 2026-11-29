@@ -139,7 +139,7 @@ pub struct Terminal {
     pid: i32,
     master_fd: i32,
     // program name of the shell, shown in the pane header
-    shell_name: String,
+    pub(crate) shell_name: String,
     pub(crate) focus_handle: FocusHandle,
     title: Option<String>,
     cwd: PathBuf,
@@ -172,6 +172,8 @@ pub struct Terminal {
     pub(crate) grid_version: u64,
     // name of the command a block is running, for the tile
     pub(crate) running_command: Option<String>,
+    // cards of the blocks that opened an editor
+    pub(crate) tethers: Vec<crate::tether::TetherCard>,
     // window position of the cursor cell, for the input method
     pub(crate) caret_px: Option<GpuiPoint<Pixels>>,
     _events: Task<()>,
@@ -428,6 +430,7 @@ impl Terminal {
                 bv: BlockView::default(),
                 grid_version: 0,
                 running_command: None,
+                tethers: Vec::new(),
                 caret_px: None,
                 _events: events,
             }
@@ -603,6 +606,7 @@ impl Terminal {
                     redraw = true;
                     self.mark_grid_dirty();
                     self.refresh_blocks();
+                    self.announce_finished(cx);
                     if let Some(cwd) = self.shared.cwd.lock().unwrap().take() {
                         self.cwd = cwd;
                     }
@@ -861,6 +865,16 @@ impl Terminal {
             return;
         }
         if event.button != MouseButton::Left {
+            return;
+        }
+        if self.bv.drawn
+            && let Some(&(_, block)) = self
+                .bv
+                .hits
+                .iter()
+                .find(|(button, _)| button.contains(&event.position))
+        {
+            cx.emit(crate::tether::TetherFocus { block });
             return;
         }
         if event.modifiers.platform {

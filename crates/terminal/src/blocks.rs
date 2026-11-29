@@ -79,6 +79,8 @@ pub struct MarkInfo {
     pub started_ms: Option<u64>,
     pub ended_ms: Option<u64>,
     pub exit: Option<i32>,
+    // 1 based count of the commands run in the terminal, the `n` of `block n`
+    pub seq: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +105,7 @@ pub struct Block {
     pub cwd: Option<PathBuf>,
     pub started_ms: Option<u64>,
     pub ended_ms: Option<u64>,
+    pub seq: Option<u32>,
     // the command opened an editor, drawn with a hollow node
     pub editor: bool,
 }
@@ -164,6 +167,7 @@ pub fn build_blocks(extents: &Extents, info: impl Fn(u32) -> Option<MarkInfo>) -
                 cwd: known.cwd,
                 started_ms: known.started_ms,
                 ended_ms: known.ended_ms,
+                seq: known.seq,
                 editor: false,
             }
         })
@@ -180,6 +184,8 @@ pub enum RowKind {
     // part of the typed command, `first` carries the prompt glyph
     Command { first: bool },
     Output,
+    // one row of the tether card under the command, `part` counts from 0
+    Card { part: usize },
     // empty row between two blocks, the track line runs through it
     Gap,
 }
@@ -224,8 +230,18 @@ impl Layout {
     }
 }
 
-// turns blocks into rows. `top` is the first grid line, `bottom` the last one with content
-pub fn layout(blocks: &[Block], top: i32, bottom: i32, blank: impl Fn(i32) -> bool) -> Layout {
+// rows of the tether card
+pub const CARD_ROWS: usize = 2;
+
+// turns blocks into rows. `top` is the first grid line, `bottom` the last one with content,
+// `cards` tells which blocks carry a tether card under their command
+pub fn layout(
+    blocks: &[Block],
+    top: i32,
+    bottom: i32,
+    blank: impl Fn(i32) -> bool,
+    cards: impl Fn(u32) -> bool,
+) -> Layout {
     let mut out = Layout::default();
     let Some(first) = blocks.first() else {
         return out;
@@ -265,6 +281,16 @@ pub fn layout(blocks: &[Block], top: i32, bottom: i32, blank: impl Fn(i32) -> bo
                     block: Some(bi),
                     line: l,
                     from_col: if l == line { col } else { 0 },
+                });
+            }
+        }
+        if cards(block.id) {
+            for part in 0..CARD_ROWS {
+                out.rows.push(Row {
+                    kind: RowKind::Card { part },
+                    block: Some(bi),
+                    line: i32::MIN,
+                    from_col: 0,
                 });
             }
         }
@@ -416,6 +442,7 @@ mod tests {
                 started_ms: Some(100),
                 ended_ms: Some(150),
                 exit: Some(0),
+                seq: Some(1),
             }),
             2 => Some(MarkInfo {
                 started_ms: Some(200),
@@ -488,7 +515,7 @@ mod tests {
         let blocks = build_blocks(&sample(), info);
         // lines 1 and 2 are output of block 1, 3 is blank, 6 to 8 are output of block 2
         let blank = |l: i32| l == 3 || l == 8;
-        let layout = layout(&blocks, 0, 9, blank);
+        let layout = layout(&blocks, 0, 9, blank, |_| false);
         let kinds: Vec<_> = layout.rows.iter().map(|r| (r.kind, r.line)).collect();
         assert_eq!(
             kinds,
@@ -513,6 +540,26 @@ mod tests {
     }
 
     #[test]
+    fn tethered_blocks_get_card_rows_after_the_command() {
+        let blocks = build_blocks(&sample(), info);
+        let layout = layout(&blocks, 0, 9, |l| l == 3 || l == 8, |id| id == 1);
+        let kinds: Vec<_> = layout.rows.iter().map(|r| r.kind).collect();
+        assert_eq!(kinds[1], RowKind::Command { first: true });
+        assert_eq!(kinds[2], RowKind::Card { part: 0 });
+        assert_eq!(kinds[3], RowKind::Card { part: 1 });
+        assert_eq!(kinds[4], RowKind::Output);
+        // the span of the block grew by the card, the other block is unchanged
+        assert_eq!(layout.spans[0], (0, 0..7));
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|k| matches!(k, RowKind::Card { .. }))
+                .count(),
+            CARD_ROWS
+        );
+    }
+
+    #[test]
     fn rows_before_the_first_block_are_plain() {
         use MarkKind::{Input, Prompt};
         let cells = extents(&[(Prompt, 1, 3, 0), (Prompt, 1, 3, 1), (Input, 1, 3, 2)]);
@@ -522,7 +569,7 @@ mod tests {
                 ..Default::default()
             })
         });
-        let layout = layout(&blocks, 0, 4, |l| l == 2);
+        let layout = layout(&blocks, 0, 4, |l| l == 2, |_| false);
         let plain: Vec<_> = layout
             .rows
             .iter()
@@ -549,7 +596,7 @@ mod tests {
                 ..Default::default()
             })
         });
-        let layout = layout(&blocks, 0, 3, |_| false);
+        let layout = layout(&blocks, 0, 3, |_| false, |_| false);
         assert_eq!(layout.rows[1].kind, RowKind::Command { first: true });
         assert_eq!(layout.rows[2].kind, RowKind::Command { first: false });
         assert_eq!(layout.rows[2].from_col, 0);

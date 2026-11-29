@@ -12,6 +12,7 @@ mod rename;
 mod runs;
 mod signature;
 mod store;
+mod testrow;
 
 pub use actions::{
     CodeActions, DocumentSymbols, FindReferences, FormatDocument, GoToDefinition,
@@ -25,6 +26,7 @@ pub use store::{
     LspEvent, LspStore, PickerItem, PickerSource, PickerSpec, ServerState, ServerStatus, Target,
     TaskProblem, init_store, severity_by_path,
 };
+pub use testrow::{TEST_SOURCE, TestFailure, segments};
 
 pub(crate) use actions::LspView;
 pub(crate) use diagnostics::row_overlays;

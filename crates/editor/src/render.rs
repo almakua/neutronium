@@ -318,8 +318,17 @@ impl Editor {
         } else {
             self.gutter_w - px(CODE_PAD)
         };
+        let cards = self.test_cards(&text, cx);
         let mut rows = Vec::with_capacity(range.len());
         for row in range {
+            if let Some((line, inside)) = self.wrap.block_at(row) {
+                if let Some((_, diag)) = cards.iter().find(|(l, _)| *l == line) {
+                    rows.push(self.render_card_row(diag, inside, &theme, gutter));
+                } else {
+                    rows.push(div().h(lh).w_full().into_any_element());
+                }
+                continue;
+            }
             let (line, sub) = self.wrap.row_to_line(row);
             let chars: Vec<char> = text.line_chars(line).collect();
             let line_start = text.line_start(line);
@@ -661,6 +670,12 @@ impl Render for Editor {
             None
         };
         self.wrap.set_cols(cols, &text);
+        let card_lines: Vec<(usize, u32)> = self
+            .test_cards(&text, cx)
+            .iter()
+            .map(|(line, _)| (*line, crate::diag_row::CARD_ROWS))
+            .collect();
+        self.wrap.set_blocks(card_lines, &text);
         if cols.is_none() {
             let width = self.bounds.get().size.width;
             let max = (self.max_line_w - (width - self.gutter_w - px(16.))).max(px(0.));

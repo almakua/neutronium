@@ -27,7 +27,7 @@ use search_ui::{
     FileIndexModel, Finder, FinderEvent, GoToLine, GotoEvent, ListPicker, ListPickerEvent, Palette,
     PaletteEvent, SearchEvent, SearchPanel, ThemePicker, ThemePickerEvent,
 };
-use terminal::{OpenPath, Terminal};
+use terminal::{BlockFinished, OpenPath, Terminal, TetherFocus};
 use theme::{Config, SidebarPosition, Theme, metrics};
 use workspace::SavedItem;
 use workspace::{
@@ -49,6 +49,7 @@ use crate::{
 
 mod chrome;
 mod runner;
+mod tethering;
 
 const STATUSBAR_HEIGHT: f32 = theme::metrics::STATUSBAR_H;
 
@@ -122,6 +123,7 @@ pub struct Root {
     last_session: Option<Session>,
     session_task: Option<gpui::Task<()>>,
     runner: runner::RunnerState,
+    tethers: tethering::TetherState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -144,6 +146,7 @@ impl Root {
         let lsp = LspStore::try_global(cx);
         let mut subscriptions = vec![
             cx.observe(&workspace, |this, _, cx| {
+                this.refresh_tethers(cx);
                 this.follow_active_file(cx);
                 this.schedule_session(cx);
                 cx.notify();
@@ -243,6 +246,7 @@ impl Root {
             last_session: None,
             session_task: None,
             runner: runner::RunnerState::default(),
+            tethers: tethering::TetherState::default(),
             _subscriptions: subscriptions,
         };
         if !target.is_empty() {
@@ -1936,6 +1940,7 @@ impl Root {
             }
             let item: Box<dyn ItemHandle> = Box::new(editor.clone());
             let first = editors.is_empty();
+            let tether_origin = origin.filter(|_| first);
             self.workspace.update(cx, |ws, cx| {
                 if !anchored {
                     ws.open_item(item, Open::Tab, true, window, cx)
@@ -1945,6 +1950,9 @@ impl Root {
                     ws.split_item(item, Axis::Vertical, window, cx)
                 }
             });
+            if let Some(origin) = tether_origin {
+                self.tether_editor(origin, &editor, spec, anchored, window, cx);
+            }
             editors.push(editor);
         }
         if !errors.is_empty() {
@@ -2036,6 +2044,19 @@ impl Root {
             if let Err(err) = this.open_files(&[spec], Mode::Tab, None, None, window, cx) {
                 eprintln!("{err}");
             }
+        })
+        .detach();
+        cx.subscribe_in(
+            terminal,
+            window,
+            |this, terminal, event: &TetherFocus, window, cx| {
+                let id = terminal.read(cx).id();
+                this.focus_tether_editor(id, event.block, window, cx)
+            },
+        )
+        .detach();
+        cx.subscribe(terminal, |this, _, event: &BlockFinished, cx| {
+            this.on_block_finished(event, cx)
         })
         .detach();
     }

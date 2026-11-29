@@ -79,6 +79,13 @@ pub(crate) enum Deco {
         right: bool,
     },
     Path(GpuiPath<Pixels>, Hsla),
+    // a badge symbol in the display font, centred in the bounds
+    Symbol {
+        bounds: Bounds<Pixels>,
+        text: SharedString,
+        size: Pixels,
+        color: Hsla,
+    },
 }
 
 pub(crate) struct BlockCache {
@@ -105,6 +112,10 @@ pub(crate) struct BlockView {
     pub drawn: bool,
     // rows that fit above the prompt box
     pub fit: usize,
+    // blocks whose end was already reported
+    pub announced: std::collections::HashSet<u32>,
+    // focus buttons of tether cards drawn by the last frame
+    pub hits: Vec<(Bounds<Pixels>, u32)>,
     pub anim: Option<Task<()>>,
     // how soon the next frame is wanted, none when nothing moves
     pub anim_every: Option<Duration>,
@@ -123,6 +134,8 @@ impl Default for BlockView {
             specs: Vec::new(),
             drawn: false,
             fit: 1,
+            announced: Default::default(),
+            hits: Vec::new(),
             anim: None,
             anim_every: None,
             epoch: Instant::now(),
@@ -232,14 +245,24 @@ impl Terminal {
                 }
             }
         }
-        let blocks = build_blocks(&extents, |id| self.shared.mark_info(id));
+        let mut blocks = build_blocks(&extents, |id| self.shared.mark_info(id));
+        let tethered: Vec<u32> = self.tethers.iter().map(|t| t.block).collect();
+        for block in &mut blocks {
+            block.editor = tethered.contains(&block.id);
+        }
         let cursor = term.grid().cursor.point.line.0;
         let mut last_line = bottom;
         while last_line > cursor && row_blank(&term, last_line) {
             last_line -= 1;
         }
         let last_line = last_line.max(cursor);
-        let lay = layout(&blocks, top, last_line, |l| row_blank(&term, l));
+        let lay = layout(
+            &blocks,
+            top,
+            last_line,
+            |l| row_blank(&term, l),
+            |id| tethered.contains(&id),
+        );
         let running = blocks
             .iter()
             .rev()
@@ -517,6 +540,7 @@ impl Terminal {
             t / PULSE.as_secs_f32()
         };
         let mut animating: Option<Duration> = None;
+        let mut hits: Vec<(Bounds<Pixels>, u32)> = Vec::new();
 
         for i in win.clone() {
             let row = lay.rows[i];
@@ -584,6 +608,7 @@ impl Terminal {
                     let right_edge = bounds.origin.x + bounds.size.width - px(20.);
                     let (word, color) = match (block.state, block.exit) {
                         (BlockState::Running, _) => ("running".to_string(), theme.focus),
+                        _ if block.editor => ("editor".to_string(), theme.focus),
                         (_, Some(0)) => ("exit 0".to_string(), theme.task_success),
                         (_, Some(code)) => (format!("exit {code}"), theme.task_failed),
                         _ => (String::new(), theme.subtle_fg),
@@ -606,12 +631,111 @@ impl Terminal {
                     {
                         scene.front.push(Deco::Text {
                             origin: point(edge, y),
-                            text: format_duration(ms).into(),
+                            text: if block.editor {
+                                "instant".to_string()
+                            } else {
+                                format_duration(ms)
+                            }
+                            .into(),
                             size: small,
                             color: theme.subtle_fg,
                             bold: false,
                             right: true,
                         });
+                    }
+                }
+                RowKind::Card { part } => {
+                    if part != 0 {
+                        continue;
+                    }
+                    let Some(block) = row.block.map(|b| &blocks[b]) else {
+                        continue;
+                    };
+                    let Some(card) = self.tethers.iter().find(|t| t.block == block.id) else {
+                        continue;
+                    };
+                    let right = bounds.origin.x + bounds.size.width - px(20.);
+                    let top = y + px(3.);
+                    let height = line_h * crate::blocks::CARD_ROWS as f32 - px(6.);
+                    let frame = Bounds::new(point(content_x, top), size(right - content_x, height));
+                    let accent = if card.closed {
+                        theme.faint_fg
+                    } else {
+                        theme.focus
+                    };
+                    scene.back.push(Deco::Quad(gpui::quad(
+                        frame,
+                        px(8.),
+                        with_alpha(accent, 0.07),
+                        px(1.),
+                        with_alpha(accent, 0.4),
+                        gpui::BorderStyle::Solid,
+                    )));
+                    let mid = top + height / 2.;
+                    let text_y = mid - line_h / 2.;
+                    let badge = Bounds::new(
+                        point(content_x + px(12.), mid - px(10.)),
+                        size(px(20.), px(20.)),
+                    );
+                    scene.front.push(Deco::Quad(gpui::quad(
+                        badge,
+                        px(5.),
+                        with_alpha(card.accent, 0.13),
+                        px(1.),
+                        card.accent,
+                        gpui::BorderStyle::Solid,
+                    )));
+                    scene.front.push(Deco::Symbol {
+                        bounds: badge,
+                        text: card.badge.clone().into(),
+                        size: px(10.),
+                        color: card.accent,
+                    });
+                    let mut x = badge.origin.x + px(20. + 10.);
+                    scene.front.push(Deco::Text {
+                        origin: point(x, text_y),
+                        text: card.place.clone().into(),
+                        size: small,
+                        color: theme.fg,
+                        bold: false,
+                        right: false,
+                    });
+                    x += small_w(&card.place) + px(10.);
+                    scene.front.push(Deco::Text {
+                        origin: point(x, text_y),
+                        text: card.text.clone().into(),
+                        size: small,
+                        color: if card.closed {
+                            theme.faint_fg
+                        } else {
+                            mix(theme.subtle_fg, theme.fg, 0.35)
+                        },
+                        bold: false,
+                        right: false,
+                    });
+                    if !card.closed {
+                        let label = "focus";
+                        let w = small_w(label) + px(18.);
+                        let h = small * 1.3 + px(4.);
+                        let button =
+                            Bounds::new(point(right - px(12.) - w, mid - h / 2.), size(w, h));
+                        scene.front.push(Deco::Quad(gpui::quad(
+                            button,
+                            px(6.),
+                            gpui::transparent_black(),
+                            px(1.),
+                            theme.surface2,
+                            gpui::BorderStyle::Solid,
+                        )));
+                        scene.front.push(Deco::Text {
+                            origin: point(button.origin.x + px(9.), text_y),
+                            text: label.into(),
+                            size: small,
+                            color: theme.focus,
+                            bold: false,
+                            right: false,
+                        });
+                        hits.push((button, block.id));
                     }
                 }
                 RowKind::Gap => {}
@@ -835,6 +959,7 @@ impl Terminal {
                 })));
             }
         }
+        self.bv.hits = hits;
         self.bv.anim_every = animating.filter(|_| self.window_active);
         scene
     }

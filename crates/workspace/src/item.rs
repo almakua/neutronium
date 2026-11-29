@@ -88,6 +88,14 @@ pub trait Item: Render + Focusable + Sized {
         None
     }
 
+    // the chip in the pane header of an item tethered to a terminal block
+    fn tether_label(&self, _cx: &App) -> Option<String> {
+        None
+    }
+
+    // the tether chip was clicked
+    fn tether_focus(&mut self, _cx: &mut Context<Self>) {}
+
     // directory new terminals started next to this item should use
     fn working_dir(&self, cx: &App) -> Option<PathBuf> {
         self.path(cx)?.parent().map(Path::to_path_buf)
@@ -173,6 +181,8 @@ pub trait ItemHandle {
     fn language_name(&self, cx: &App) -> Option<String>;
     fn view_key(&self, cx: &App) -> Option<String>;
     fn working_dir(&self, cx: &App) -> Option<PathBuf>;
+    fn tether_label(&self, cx: &App) -> Option<String>;
+    fn tether_focus(&self, cx: &mut App);
     fn origin_id(&self, cx: &App) -> Option<u64>;
     fn is_terminal(&self, cx: &App) -> bool;
     fn is_finished(&self, cx: &App) -> bool;
@@ -215,6 +225,14 @@ impl<T: Item + 'static> ItemHandle for Entity<T> {
 
     fn working_dir(&self, cx: &App) -> Option<PathBuf> {
         self.read(cx).working_dir(cx)
+    }
+
+    fn tether_label(&self, cx: &App) -> Option<String> {
+        self.read(cx).tether_label(cx)
+    }
+
+    fn tether_focus(&self, cx: &mut App) {
+        self.update(cx, |this, cx| this.tether_focus(cx))
     }
 
     fn go_to(&self, line: usize, col: usize, len: usize, center: bool, cx: &mut App) {
