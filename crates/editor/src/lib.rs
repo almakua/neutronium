@@ -23,9 +23,13 @@ mod syntax;
 mod testcases;
 mod testrun;
 mod text;
+mod vimmode;
+#[cfg(test)]
+mod vimtests;
 mod wrap;
 
 pub use actions::init;
+pub use actions::{ToggleVimMode, VimCheatSheet};
 pub use actions::{
     CloseFind, Find, FindNext, FindPrev, ToggleCaseSensitive, ToggleRegex, ToggleWholeWord,
 };
@@ -33,6 +37,7 @@ pub use buffer::{Buffer, BufferEvent};
 pub use editor::Editor;
 pub use find::{SearchOptions, build as build_search};
 pub use gitmarks::git_changed;
+pub use vimmode::{VimBus, VimRequest, vim_bus, vim_cheat_sheet};
 pub use highlight::highlight_lines;
 pub use input::{LineInput, LineInputEvent};
 pub use intel::{

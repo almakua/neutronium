@@ -158,7 +158,7 @@ fn later(
 }
 
 impl Root {
-    fn notice(&mut self, text: impl Into<String>, error: bool, cx: &mut Context<Self>) {
+    pub(super) fn notice(&mut self, text: impl Into<String>, error: bool, cx: &mut Context<Self>) {
         let entry = (text.into(), error);
         if !self.lsp_notices.contains(&entry) {
             self.lsp_notices.push(entry);

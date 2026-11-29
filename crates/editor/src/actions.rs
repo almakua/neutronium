@@ -66,6 +66,8 @@ actions!(
     ]
 );
 
+actions!(vim, [ToggleVimMode, VimCheatSheet]);
+
 pub fn init(cx: &mut App) {
     let ed = Some("Editor");
     let bar = Some("LineInput");
@@ -140,5 +142,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-alt-r", ToggleRegex, bar),
     ]);
     input::init(cx);
+    crate::vimmode::init(cx);
     crate::gitmarks::init(cx);
 }

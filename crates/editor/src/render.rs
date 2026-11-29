@@ -115,6 +115,25 @@ fn visible_window(chars: &[char], first_col: usize, cols: usize) -> (Range<usize
     (start..end, origin)
 }
 
+// a caret box at `y` below the top of the row
+fn caret_rect(x: Pixels, y: Pixels, width: Pixels, height: Pixels, color: Hsla) -> AnyElement {
+    div()
+        .absolute()
+        .top(y)
+        .left(x)
+        .w(width)
+        .h(height)
+        .bg(color)
+        .into_any_element()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CaretShape {
+    Beam,
+    Block,
+    Underline,
+}
+
 fn rect(x: Pixels, width: Pixels, height: Pixels, color: Hsla) -> AnyElement {
     div()
         .absolute()
@@ -262,6 +281,25 @@ impl Editor {
         let diags = self.lsp_diags_in(text.line_start(first_line)..text.line_end(last_line), cx);
         let link = self.lsp.link.clone();
         let tests = self.test_cases(cx);
+        let vim_view = self.vim_view();
+        let vim_carets = self.vim_carets();
+        let vim_labels = self.vim_labels().to_vec();
+        let shape = match vim_view {
+            None | Some(vim::View::Insert) => CaretShape::Beam,
+            Some(vim::View::Replace | vim::View::OperatorPending) => CaretShape::Underline,
+            Some(_) => CaretShape::Block,
+        };
+        let vim_hits: Vec<Range<usize>> = self
+            .vim_matches
+            .as_ref()
+            .map(|c| {
+                let visible = text.line_start(first_line)..text.line_end(last_line);
+                c.matches
+                    .indices_in(visible)
+                    .map(|i| c.matches.ranges[i].clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let hint_style = HighlightStyle {
             color: Some(theme.inlay_hint_fg),
             background_color: Some(theme.inlay_hint_bg),
@@ -357,6 +395,19 @@ impl Editor {
                 }
             }
 
+            // matches of the last vim search
+            for m in &vim_hits {
+                let (a, b) = (m.start.max(abs_start), m.end.min(abs_end));
+                if a < b {
+                    layers.push(rect(
+                        x_of(a - line_start),
+                        x_of(b - line_start) - x_of(a - line_start),
+                        lh,
+                        theme.find_match,
+                    ));
+                }
+            }
+
             // selections
             let items = self.selections.items();
             let from = items.partition_point(|s| s.end() < abs_start);
@@ -414,17 +465,66 @@ impl Editor {
 
             // carets
             let mut current_line = false;
-            for s in self.selections.items() {
-                if s.head < line_start || s.head > line_end {
+            let heads: Vec<(usize, bool)> = match &vim_carets {
+                Some(carets) => carets.iter().map(|c| (*c, false)).collect(),
+                None => self
+                    .selections
+                    .items()
+                    .iter()
+                    .map(|s| (s.head, s.is_empty()))
+                    .collect(),
+            };
+            for (head, empty) in heads {
+                if head < line_start || head > line_end {
                     continue;
                 }
-                if s.is_empty() {
+                if empty {
                     current_line = true;
                 }
-                let col = s.head - line_start;
+                let col = head - line_start;
                 let in_row = col >= seg.start && (col < seg.end || last_row_of_line);
                 if focused && in_row {
-                    layers.push(rect(x_of(col), px(2.), lh, theme.cursor));
+                    let x = x_of(col);
+                    let cell = chars.get(col).map_or(char_w, |c| char_w * char_width(*c) as f32);
+                    layers.push(match shape {
+                        CaretShape::Beam => rect(x, px(2.), lh, theme.cursor),
+                        CaretShape::Block => caret_rect(
+                            x,
+                            px(0.),
+                            cell,
+                            lh,
+                            Hsla {
+                                a: 0.55,
+                                ..theme.cursor
+                            },
+                        ),
+                        CaretShape::Underline => {
+                            caret_rect(x, lh - px(3.), cell, px(2.), theme.cursor)
+                        }
+                    });
+                }
+            }
+
+            // vim jump labels sit on the first char of their match
+            for (offset, label) in &vim_labels {
+                if *offset >= abs_start && *offset < abs_end {
+                    let x = x_of(*offset - line_start);
+                    layers.push(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(x)
+                            .h(lh)
+                            .w(char_w * label.chars().count().max(2) as f32)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(2.))
+                            .bg(theme.vim_label_bg)
+                            .text_color(theme.vim_label_fg)
+                            .child(label.clone())
+                            .into_any_element(),
+                    );
                 }
             }
 
@@ -537,6 +637,7 @@ impl Render for Editor {
             self.do_reveal(&text);
         }
         self.refresh_find(cx);
+        self.refresh_vim_search(cx);
 
         let rows = self.wrap.row_count(&text);
         let entity = cx.entity();
@@ -546,6 +647,7 @@ impl Render for Editor {
         let laid_out_width = self.bounds.get().size.width;
         let line_height = self.line_height;
         let list = cx.processor(|this: &mut Self, range, _, cx| this.render_rows(range, cx));
+        let vim_cmdline = self.render_vim_cmdline(&theme);
         let find_bar = self.render_find_bar(&theme, cx);
         let popover = self.render_popover(&theme, cx);
         let completion = self.render_completion(&theme, cx);
@@ -635,7 +737,8 @@ impl Render for Editor {
             .children(completion)
             .children(hover)
             .children(signature)
-            .children(rename);
+            .children(rename)
+            .children(vim_cmdline);
         let body = Self::register_actions(body, cx);
         let body = Self::register_lsp_actions(body, cx);
 

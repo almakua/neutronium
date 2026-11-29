@@ -222,6 +222,15 @@ impl Buffer {
         }
     }
 
+    // edits until `end_group` are one undo step
+    pub fn begin_group(&mut self) {
+        self.history.begin_group();
+    }
+
+    pub fn end_group(&mut self) {
+        self.history.end_group();
+    }
+
     pub fn undo(
         &mut self,
         origin: Option<EntityId>,

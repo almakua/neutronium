@@ -8,7 +8,8 @@ use std::{
 
 use editor::{
     Editor, LspEvent, LspStore, NavigateBack, NavigateForward, PickerItem, PickerSource,
-    PickerSpec, ServerState, Severity, ShowDiagnostics, Target, WorkspaceSymbols,
+    PickerSpec, ServerState, Severity, ShowDiagnostics, Target, ToggleVimMode, VimCheatSheet,
+    VimRequest, WorkspaceSymbols,
 };
 use files::{FilesEvent, FilesPanel};
 use git::DiffMode;
@@ -176,6 +177,8 @@ impl Root {
         }
         let bus = editor::run_bus(cx);
         subscriptions.push(cx.subscribe_in(&bus, window, Self::on_run_request));
+        let vim_bus = editor::vim_bus(cx);
+        subscriptions.push(cx.subscribe_in(&vim_bus, window, Self::on_vim_request));
         if let Some(hub) = reload::hub(cx) {
             subscriptions.push(cx.observe(&hub, |_, _, cx| cx.notify()));
         }
@@ -2080,8 +2083,67 @@ impl Root {
         )
     }
 
+    // what vim asked of the application: files, panes, tabs and messages
+    fn on_vim_request(
+        &mut self,
+        _: &Entity<editor::VimBus>,
+        request: &VimRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !window.is_window_active() {
+            return;
+        }
+        match request.clone() {
+            VimRequest::Open(path) => {
+                if path.exists() {
+                    self.open_path(&path, Open::Tab, None, true, window, cx);
+                } else {
+                    self.notice(format!("{} does not exist", path.display()), true, cx);
+                }
+            }
+            VimRequest::SaveAll => self.workspace.update(cx, |ws, cx| ws.save_all(window, cx)),
+            VimRequest::Close { force: true } => self
+                .workspace
+                .update(cx, |ws, cx| ws.close_active_forced(window, cx)),
+            VimRequest::Close { force: false } => {
+                window.dispatch_action(Box::new(workspace::CloseTab), cx)
+            }
+            VimRequest::QuitAll => window.dispatch_action(Box::new(Quit), cx),
+            VimRequest::SplitRight => window.dispatch_action(Box::new(workspace::SplitRight), cx),
+            VimRequest::SplitDown => window.dispatch_action(Box::new(workspace::SplitDown), cx),
+            VimRequest::NextTab => window.dispatch_action(Box::new(workspace::NextTab), cx),
+            VimRequest::PrevTab => window.dispatch_action(Box::new(workspace::PrevTab), cx),
+            VimRequest::FocusPane(dir) => match dir {
+                'h' => window.dispatch_action(Box::new(workspace::FocusPaneLeft), cx),
+                'j' => window.dispatch_action(Box::new(workspace::FocusPaneDown), cx),
+                'k' => window.dispatch_action(Box::new(workspace::FocusPaneUp), cx),
+                _ => window.dispatch_action(Box::new(workspace::FocusPaneRight), cx),
+            },
+            VimRequest::Message(text) => self.notice(text, false, cx),
+        }
+    }
+
+    fn toggle_vim_mode(&mut self, _: &ToggleVimMode, _: &mut Window, cx: &mut Context<Self>) {
+        let on = cx.try_global::<Config>().is_some_and(|c| c.vim_mode);
+        if let Err(err) = reload::set_setting(&["vim_mode"], &theme::Setting::Bool(!on), cx) {
+            self.notice(err, true, cx);
+        }
+    }
+
+    // the cheat sheet opens as an untitled tab
+    fn vim_cheat_sheet(&mut self, _: &VimCheatSheet, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = Editor::empty(cx);
+        editor.update(cx, |e, cx| e.set_content(editor::vim_cheat_sheet(), cx));
+        editor.update(cx, |e, cx| e.go_to(1, 1, cx));
+        let item: Box<dyn ItemHandle> = Box::new(editor);
+        self.workspace
+            .update(cx, |ws, cx| ws.open_item(item, Open::Tab, true, window, cx));
+    }
+
     fn statusbar(&self, theme: &Theme, cx: &Context<Self>) -> impl IntoElement {
         let item = self.workspace.read(cx).active_item();
+        let mode = item.and_then(|i| i.mode_text(cx));
         let path = item.map_or(String::new(), |i| {
             i.path(cx)
                 .map_or("untitled".to_string(), |p| p.display().to_string())
@@ -2108,6 +2170,12 @@ impl Root {
                     .flex()
                     .items_center()
                     .gap_3()
+                    .children(mode.map(|text| {
+                        div()
+                            .text_color(theme.accent)
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(text)
+                    }))
                     .children(self.git_status_items(theme, cx))
                     .children(self.lsp_status_items(theme, cx))
                     .child(path),
@@ -2189,6 +2257,8 @@ impl Render for Root {
             .on_action(cx.listener(Self::run_all_tests))
             .on_action(cx.listener(Self::rerun_tests))
             .on_action(cx.listener(Self::show_tests))
+            .on_action(cx.listener(Self::toggle_vim_mode))
+            .on_action(cx.listener(Self::vim_cheat_sheet))
             .on_action(cx.listener(|this, _: &NavigateBack, window, cx| {
                 this.navigate_history(true, window, cx)
             }))

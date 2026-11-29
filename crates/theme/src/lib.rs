@@ -94,6 +94,9 @@ pub struct Theme {
     pub task_running: Hsla,
     pub task_success: Hsla,
     pub task_failed: Hsla,
+    // jump labels of vim mode
+    pub vim_label_bg: Hsla,
+    pub vim_label_fg: Hsla,
     pub graph_lanes: [Hsla; 8],
     // terminal palette, indexed like ANSI_NAMES
     pub ansi: [Hsla; 16],
@@ -278,6 +281,8 @@ impl Theme {
             "task_running" => &mut self.task_running,
             "task_success" => &mut self.task_success,
             "task_failed" => &mut self.task_failed,
+            "vim_label_bg" => &mut self.vim_label_bg,
+            "vim_label_fg" => &mut self.vim_label_fg,
             _ => return,
         };
         *slot = color;
@@ -335,6 +340,8 @@ impl Theme {
             task_running: c(p.yellow),
             task_success: c(p.green),
             task_failed: c(p.red),
+            vim_label_bg: c(p.peach),
+            vim_label_fg: c(p.crust),
             graph_lanes: palette8([
                 p.blue, p.green, p.yellow, p.mauve, p.teal, p.red, p.peach, p.pink,
             ]),
@@ -400,6 +407,8 @@ impl Theme {
             task_running: rgb(0xe5c07b).into(),
             task_success: rgb(0x98c379).into(),
             task_failed: rgb(0xe06c75).into(),
+            vim_label_bg: rgb(0xd19a66).into(),
+            vim_label_fg: rgb(0x21252b).into(),
             graph_lanes: palette8([
                 0x61afef, 0x98c379, 0xe5c07b, 0xc678dd, 0x56b6c2, 0xe06c75, 0xd19a66, 0xabb2bf,
             ]),
@@ -465,6 +474,8 @@ impl Theme {
             task_running: rgb(0xc18401).into(),
             task_success: rgb(0x50a14f).into(),
             task_failed: rgb(0xe45649).into(),
+            vim_label_bg: rgb(0xc18401).into(),
+            vim_label_fg: rgb(0xfafafa).into(),
             graph_lanes: palette8([
                 0x4078f2, 0x50a14f, 0xc18401, 0xa626a4, 0x0184bc, 0xe45649, 0x986801, 0x696c77,
             ]),

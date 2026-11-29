@@ -33,6 +33,8 @@ pub struct History {
     saved: Option<usize>,
     // set after undo, redo and save so the next edit starts a new group
     barrier: bool,
+    // inside a held group every edit joins one transaction, true once it has started
+    held: Option<bool>,
 }
 
 impl Default for History {
@@ -42,6 +44,7 @@ impl Default for History {
             redo: Vec::new(),
             saved: Some(0),
             barrier: false,
+            held: None,
         }
     }
 }
@@ -53,6 +56,16 @@ impl History {
 
     pub fn mark_saved(&mut self) {
         self.saved = Some(self.undo.len());
+        self.barrier = true;
+    }
+
+    // edits until `end_group` are one undo step, whatever their kind and timing
+    pub fn begin_group(&mut self) {
+        self.held = Some(false);
+    }
+
+    pub fn end_group(&mut self) {
+        self.held = None;
         self.barrier = true;
     }
 
@@ -71,6 +84,14 @@ impl History {
             }
         }
         let at_saved = self.saved == Some(self.undo.len());
+        if self.held == Some(true)
+            && let Some(top) = self.undo.last_mut()
+        {
+            top.batches.push(batch);
+            top.after = after;
+            top.time = now;
+            return;
+        }
         if let Some(top) = self.undo.last_mut() {
             let mergeable = !self.barrier
                 && kind == EditKind::Insert
@@ -86,6 +107,9 @@ impl History {
             }
         }
         self.barrier = false;
+        if self.held.is_some() {
+            self.held = Some(true);
+        }
         self.undo.push(Transaction {
             batches: vec![batch],
             before,
@@ -98,6 +122,9 @@ impl History {
     pub fn undo(&mut self) -> Option<Replay> {
         let tx = self.undo.pop()?;
         self.barrier = true;
+        if self.held.is_some() {
+            self.held = Some(false);
+        }
         let replay = Replay {
             batches: tx.batches.iter().rev().map(Batch::inverse).collect(),
             selections: tx.before.clone(),
@@ -193,6 +220,24 @@ mod tests {
         // top is the first group and its cursor matches, but undo set a barrier
         push(&mut h, 2, EditKind::Insert, t + Duration::from_millis(910));
         assert_eq!(h.undo.len(), 2);
+    }
+
+    #[test]
+    fn a_held_group_is_one_step_whatever_the_edits() {
+        let mut h = History::default();
+        let t = Instant::now();
+        h.begin_group();
+        push(&mut h, 0, EditKind::Other, t);
+        push(&mut h, 9, EditKind::Other, t + Duration::from_secs(5));
+        push(&mut h, 3, EditKind::Insert, t + Duration::from_secs(9));
+        h.end_group();
+        push(&mut h, 4, EditKind::Other, t + Duration::from_secs(10));
+        let replay = h.undo().unwrap();
+        assert_eq!(replay.batches.len(), 1);
+        let replay = h.undo().unwrap();
+        assert_eq!(replay.batches.len(), 3);
+        assert_eq!(replay.selections, at(0));
+        assert!(h.undo().is_none());
     }
 
     #[test]

@@ -521,6 +521,24 @@ impl Render for SettingsView {
                 t,
             ),
             Self::row(
+                "Vim mode",
+                Some("Modal editing in editors, see Vim Cheat Sheet in the command palette"),
+                self.toggle("vim", &["vim_mode"], config.vim_mode, t, cx),
+                t,
+            ),
+            Self::row(
+                "Vim system clipboard",
+                Some("Yank and paste use the system clipboard by default"),
+                self.toggle(
+                    "vim-clip",
+                    &["vim_use_system_clipboard"],
+                    config.vim_use_system_clipboard,
+                    t,
+                    cx,
+                ),
+                t,
+            ),
+            Self::row(
                 "Follow active file",
                 Some("Reveal the focused file in the sidebar"),
                 self.toggle(

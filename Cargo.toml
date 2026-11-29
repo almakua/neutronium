@@ -49,6 +49,7 @@ search = { path = "crates/search" }
 search_ui = { path = "crates/search_ui" }
 lsp = { path = "crates/lsp" }
 tasks = { path = "crates/tasks" }
+vim = { path = "crates/vim" }
 
 [profile.release]
 opt-level = 3

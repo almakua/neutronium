@@ -675,6 +675,24 @@ impl Workspace {
         }
     }
 
+    // closes the active tab without asking
+    pub fn close_active_forced(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.active_item().map(|i| i.item_id()) {
+            self.close_item(id, window, cx);
+        }
+    }
+
+    // saves every tab with unsaved edits
+    pub fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for id in self.item_ids() {
+            if let Some(item) = self.item_by_id(id, cx)
+                && item.is_dirty(cx)
+            {
+                item.save(window, cx).detach();
+            }
+        }
+    }
+
     // asks about every unsaved buffer, then quits
     pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.guarded(self.item_ids(), window, cx, |_, _, cx| cx.quit());

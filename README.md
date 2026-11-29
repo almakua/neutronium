@@ -27,6 +27,7 @@ follow_active_file = true        # reveal the focused file in the sidebar
 inlay_hints = true               # inline type and parameter hints from language servers
 git_auto_fetch = true
 restore_session = true           # see Sessions
+vim_mode = false                 # see Vim mode
 ```
 
 Window state (last root, sidebar width, visibility and side, hide ignored, recent files and commands) lives in `~/Library/Application Support/neutronium/state.json`.
@@ -161,7 +162,7 @@ A binding replaces the default one with the same keys and context, an empty `act
 
 ## Settings
 
-`cmd+,` (or "Open Settings") opens a Settings tab with Appearance (theme, interface, editor and terminal fonts, sizes), Editor (soft wrap, inlay hints, follow active file, format on save per language), Terminal (scrollback, shell), Git (auto fetch), Layout (sidebar side) and General (restore session). Controls write `config.toml` in place with comments kept and apply immediately. "Open config.toml" is there for everything else.
+`cmd+,` (or "Open Settings") opens a Settings tab with Appearance (theme, interface, editor and terminal fonts, sizes), Editor (soft wrap, inlay hints, follow active file, vim mode, format on save per language), Terminal (scrollback, shell), Git (auto fetch), Layout (sidebar side) and General (restore session). Controls write `config.toml` in place with comments kept and apply immediately. "Open config.toml" is there for everything else.
 
 ## Sessions
 
@@ -278,6 +279,41 @@ neu ~/projects/app        # set the root folder (see File manager)
 ```
 
 `-t` is kept as an alias of the default. Outside Neutronium `neu` opens files in the running instance, or starts `neutronium` when none answers. A path that does not exist opens an empty buffer that is created on save. Running `neutronium <paths>` while an instance is open forwards the paths to it.
+
+## Vim mode
+
+Off by default. `vim_mode = true` in `config.toml`, the Vim mode switch in Settings or "Toggle Vim Mode" in the command palette turns it on for every editor at once (terminals and small inputs are never affected). "Vim Cheat Sheet" in the palette opens the list below as a tab
+
+The engine lives in the `vim` crate and does not know about the ui: a state machine with a key parser (counts, registers, operators, motions, text objects), an ex command parser and the mapping resolver, driven through a small `Host` trait that the editor implements. Cmd shortcuts, arrows in insert mode and every ctrl key vim does not use keep going to the editor and the app, and typing in insert mode still goes through the input method
+
+- Modes: normal, insert, replace (`R`), visual (`v`), visual line (`V`), visual block (`ctrl-v`), operator pending and the command line. The caret is a block in normal and visual, a beam in insert and an underline in replace and operator pending. The status bar shows the mode, pending keys and `recording @q`. A selection made with the mouse or cmd+d enters visual mode
+- Motions: `h j k l`, `w W b B e E ge gE`, `0 ^ $ g_ |`, `gg G {n}G`, `f F t T ; ,`, `% { } ( )`, `H M L`, `* # n N`, `/` and `?` (matches are highlighted, `:noh` clears them), marks `m{a-z}` `` ` `` `'`, `ctrl-o` and `ctrl-i` (at the end of the local jump list they use the language server navigation stack), `gd gD K`, `gj gk` for soft wrapped rows, scrolling with `ctrl-d u f b e y` and `zz zt zb`
+- Operators: `d c y > < = gu gU g~` with motions, counts and text objects, `dd cc yy >> <<`, `D C Y`, `x X s S r`, `p P gp gP`, `J gJ`, `~`, `ctrl-a` and `ctrl-x` on numbers, `u` and `ctrl-r`, `.` which repeats the last change including the text typed. One insert session, a `:g` or a `:normal` run is one undo step. `=` formats the range with the language server when one serves the file
+- Text objects: `iw aw iW aW`, `is as`, `ip ap`, quotes `i" a" i' a' i` a``, brackets `i( a( ib`, `i[ a[`, `i{ a{ iB`, `i< a<`, tags `it at` and arguments `ia aa` (found in the text, tree-sitter is not used)
+- Registers: unnamed, `"a-z` (uppercase appends), `"0` yank, `"1-9` delete history, `"-` small delete, `"+` and `"*` system clipboard, `"_` black hole, `".` `":` `"/`. `vim_use_system_clipboard = true` makes the unnamed register the clipboard
+- Macros: `q{reg}`, `@{reg}`, `@@`, counts. Macros are stored as text in the register, so `"ap` shows them
+- Visual: all motions extend, `o` and `O` swap ends, operators apply, `I` and `A` insert or append on every line of a block (short lines are skipped or padded), `gv` reselects
+- Ex commands: `:w :q :wq :x :q! :wa :qa :e {file} :sp :vs :bn :bp :noh :{line}`, ranges (`%`, `.`, `$`, `'<,'>`, `n,m`, `+n`, marks, `/pat/`), `:s/pat/rep/flags` (`g i I c n`, `&`, `\1`, `\u \U \e`), `:g/pat/cmd` and `:v`, `:norm {keys}`, `:sort` with `u n i`, `:d :y :m :t :> :< :j`, `:set ic scs hls wrap`. The command line is drawn at the bottom of the editor, it has history on up and down, `ctrl-r {reg}`, `ctrl-w`, `ctrl-u` and tab completion of commands and paths. Patterns use vim syntax (`\(  \)`, `\<`, `\v`, `\c`)
+- Surround (vim-surround): `ys{motion}{char}`, `yss`, `cs{old}{new}`, `ds{char}`, visual `S{char}`, with the spacing convention (`(` adds spaces, `)` does not), quotes and `t` for tags (type the tag, `>` or enter)
+- Jump labels: `gs{c}{c}` shows a label over every matching pair of chars in the visible lines, type the label to jump. It works after an operator too (`dgsab{label}`). The plain `s` stays vim's substitute
+- Several cursors: motions and operators run per cursor, insert mode types at all of them, escape in normal mode collapses to the primary one
+- Completion: insert mode only, escape closes the popup first. Cmd+click, find bar, hover and the language server features work in every mode
+
+User mappings go in the `[vim]` table of `config.toml`, hot reloaded. `nmap`, `imap`, `vmap` and `omap` expand recursively, the `noremap` variants (`nnoremap`, `inoremap`, `vnoremap`, `onoremap`) do not. Keys use the vim notation (`<esc> <cr> <bs> <tab> <space> <c-x> <leader>`), a right hand side of `<action>workspace::SplitRight` runs a palette action:
+
+```toml
+vim_mode = true
+vim_use_system_clipboard = false
+vim_timeout_ms = 300             # how long an ambiguous prefix waits for the next key
+
+[vim]
+leader = " "
+imap = { "jk" = "<esc>" }
+nmap = { "<leader>w" = ":w<cr>" }
+nnoremap = { "<leader>s" = "<action>workspace::SplitRight" }
+```
+
+Theme slots: `vim_label_bg`, `vim_label_fg`
 
 ## Credits
 

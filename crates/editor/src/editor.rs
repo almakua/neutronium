@@ -72,6 +72,9 @@ pub struct Editor {
     pub(crate) marks_task: Option<Task<()>>,
     // placeholder of a small embedded editor, such as the commit message box
     pub(crate) mini: Option<SharedString>,
+    // modal editing, present while vim mode is on for this editor
+    pub(crate) vim: Option<Box<crate::vimmode::VimState>>,
+    pub(crate) vim_matches: Option<crate::vimmode::SearchCache>,
     pub(crate) conflicts: Option<(u64, Vec<crate::conflicts::Conflict>)>,
     pub(crate) lsp: crate::intel::LspView,
     // the config last applied, to see what a reload changed
@@ -137,6 +140,8 @@ impl Editor {
             marks: None,
             marks_task: None,
             mini: None,
+            vim: None,
+            vim_matches: None,
             conflicts: None,
             lsp: crate::intel::LspView::new(config.inlay_hints),
             config_seen: config,
@@ -144,6 +149,7 @@ impl Editor {
         let observer = cx.observe_global::<Config>(Self::on_config_changed);
         this.subscriptions.push(observer);
         this.load_git(cx);
+        this.sync_vim(cx);
         this
     }
 
@@ -229,6 +235,9 @@ impl Editor {
     ) {
         match event {
             BufferEvent::Edited { applied, origin } => {
+                for a in applied {
+                    self.vim_edited(&a.edits);
+                }
                 self.schedule_marks(cx);
                 self.lsp_edited(applied, *origin != Some(cx.entity_id()), cx);
                 let text = buffer.read(cx).text().clone();
@@ -546,16 +555,20 @@ impl Editor {
         }
     }
 
-    fn undo(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn undo(&mut self, cx: &mut Context<Self>) -> bool {
         let origin = cx.entity_id();
         let restored = self.buffer.update(cx, |b, cx| b.undo(Some(origin), cx));
+        let done = restored.is_some();
         self.after_history(restored, cx);
+        done
     }
 
-    fn redo(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn redo(&mut self, cx: &mut Context<Self>) -> bool {
         let origin = cx.entity_id();
         let restored = self.buffer.update(cx, |b, cx| b.redo(Some(origin), cx));
+        let done = restored.is_some();
         self.after_history(restored, cx);
+        done
     }
 
     fn after_history(&mut self, restored: Option<SelectionSet>, cx: &mut Context<Self>) {
@@ -595,6 +608,7 @@ impl Editor {
     fn on_config_changed(&mut self, cx: &mut Context<Self>) {
         let new = cx.try_global::<Config>().cloned().unwrap_or_default();
         let old = std::mem::replace(&mut self.config_seen, new.clone());
+        self.sync_vim(cx);
         if old.font_family != new.font_family {
             self.font_family = new.font_family.clone().into();
         }
@@ -792,8 +806,12 @@ impl Editor {
                     this.edit_with(cx, |t, s| Some(edit::indent(t, s, true)))
                 }
             }))
-            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
-            .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
+            .on_action(cx.listener(|this, _: &Undo, _, cx| {
+                this.undo(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Redo, _, cx| {
+                this.redo(cx);
+            }))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &Cut, _, cx| {
                 this.copy(cx);
@@ -834,6 +852,10 @@ impl Item for Editor {
 
     fn line_count(&self, cx: &App) -> Option<usize> {
         Some(self.buffer.read(cx).text().line_count())
+    }
+
+    fn mode_text(&self, cx: &App) -> Option<String> {
+        self.vim_status(cx)
     }
 
     fn cursor_position(&self, cx: &App) -> Option<(usize, usize)> {

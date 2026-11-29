@@ -214,6 +214,10 @@ impl Editor {
     // key contexts for the popups that are open
     pub(crate) fn key_context_text(&self) -> String {
         let mut ctx = String::from("Editor");
+        if let Some(mode) = self.vim_context() {
+            ctx.push_str(" vim ");
+            ctx.push_str(mode);
+        }
         if self.lsp.completion.is_some() {
             ctx.push_str(" Completion");
         }

@@ -72,8 +72,9 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 8.1 done: nerd symbols as fallback everywhere, default font first installed Nerd Font Mono, titlebar filler areas zoom on double click
 - Phase 8.2 done: `neu <dir>` still opens a new window even if a rootless one exists
 - Phase 9 done: tests found by tree-sitter tree walk, go test -v text parsing, task links need cmd+click, all test runs share one "tests" tab, just recipes only parsed (just not installed)
+- Phase 10 done: jump labels on gs (s stays substitute), tag and argument objects text based, blockwise paste treated charwise, uppercase marks per editor, :e only existing files
 
-## Phase 10: Vim mode (current)
+## Phase 10: Vim mode
 
 Off by default: `vim_mode = true` in config, toggle in Settings and command palette, hot reloaded. All vim logic (mode state machine, key parser with counts/registers/operators/motions/text objects, ex command parser, mapping resolution) in a gpui free `vim` crate operating on the editor's buffer/selection model, heavily unit tested with "before|cursor / keys / after" style cases
 

@@ -22,6 +22,37 @@ impl SidebarPosition {
     }
 }
 
+// `[vim]` in config.toml: leader key and key mappings by mode, `noremap` variants do not expand
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct VimConfig {
+    pub leader: String,
+    pub nmap: HashMap<String, String>,
+    pub imap: HashMap<String, String>,
+    pub vmap: HashMap<String, String>,
+    pub omap: HashMap<String, String>,
+    pub nnoremap: HashMap<String, String>,
+    pub inoremap: HashMap<String, String>,
+    pub vnoremap: HashMap<String, String>,
+    pub onoremap: HashMap<String, String>,
+}
+
+impl Default for VimConfig {
+    fn default() -> Self {
+        Self {
+            leader: " ".into(),
+            nmap: HashMap::new(),
+            imap: HashMap::new(),
+            vmap: HashMap::new(),
+            omap: HashMap::new(),
+            nnoremap: HashMap::new(),
+            inoremap: HashMap::new(),
+            vnoremap: HashMap::new(),
+            onoremap: HashMap::new(),
+        }
+    }
+}
+
 // `[lsp.<language>]` in config.toml
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -58,6 +89,13 @@ pub struct Config {
     pub sidebar_position: SidebarPosition,
     // inline type and parameter hints from language servers
     pub inlay_hints: bool,
+    // modal editing, toggled in settings and the command palette
+    pub vim_mode: bool,
+    // make the unnamed register the system clipboard
+    pub vim_use_system_clipboard: bool,
+    // how long an ambiguous mapping prefix waits for the next key
+    pub vim_timeout_ms: u64,
+    pub vim: VimConfig,
     // language servers by language: rust, python, typescript, go, bash, toml, json, markdown
     pub lsp: HashMap<String, LspConfig>,
 }
@@ -79,6 +117,10 @@ impl Default for Config {
             git_auto_fetch: true,
             sidebar_position: SidebarPosition::Left,
             inlay_hints: true,
+            vim_mode: false,
+            vim_use_system_clipboard: false,
+            vim_timeout_ms: 300,
+            vim: VimConfig::default(),
             lsp: HashMap::new(),
         }
     }
@@ -206,6 +248,32 @@ mod tests {
         assert_eq!(config.ui_font_family, None);
         assert_eq!(config.terminal_shell, None);
         assert!(!Config::parse("restore_session = false").restore_session);
+    }
+
+    #[test]
+    fn vim_settings_have_defaults() {
+        let config = Config::default();
+        assert!(!config.vim_mode);
+        assert!(!config.vim_use_system_clipboard);
+        assert_eq!(config.vim_timeout_ms, 300);
+        assert_eq!(config.vim.leader, " ");
+        assert!(config.vim.nmap.is_empty());
+    }
+
+    #[test]
+    fn vim_tables_and_flags_parse() {
+        let config = Config::parse(
+            "vim_mode = true\nvim_timeout_ms = 500\nvim_use_system_clipboard = true\n[vim]\nleader = \",\"\nimap = { \"jk\" = \"<esc>\" }\nnmap = { \"<leader>w\" = \":w<cr>\" }\nnnoremap = { \"Q\" = \"<action>workspace::SplitRight\" }\n",
+        );
+        assert!(config.vim_mode && config.vim_use_system_clipboard);
+        assert_eq!(config.vim_timeout_ms, 500);
+        assert_eq!(config.vim.leader, ",");
+        assert_eq!(config.vim.imap["jk"], "<esc>");
+        assert_eq!(config.vim.nmap["<leader>w"], ":w<cr>");
+        assert_eq!(config.vim.nnoremap["Q"], "<action>workspace::SplitRight");
+        // a partial table keeps the other defaults
+        let config = Config::parse("[vim]\nimap = { \"jj\" = \"<esc>\" }");
+        assert_eq!(config.vim.leader, " ");
     }
 
     #[test]

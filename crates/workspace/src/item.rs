@@ -61,6 +61,11 @@ pub trait Item: Render + Focusable + Sized {
         None
     }
 
+    // the editing mode line shown in the status bar, such as vim's mode
+    fn mode_text(&self, _cx: &App) -> Option<String> {
+        None
+    }
+
     // directory new terminals started next to this item should use
     fn working_dir(&self, cx: &App) -> Option<PathBuf> {
         self.path(cx)?.parent().map(Path::to_path_buf)
@@ -141,6 +146,7 @@ pub trait ItemHandle {
     fn go_to(&self, line: usize, col: usize, len: usize, center: bool, cx: &mut App);
     fn selected_text(&self, cx: &App) -> Option<String>;
     fn line_count(&self, cx: &App) -> Option<usize>;
+    fn mode_text(&self, cx: &App) -> Option<String>;
     fn view_key(&self, cx: &App) -> Option<String>;
     fn working_dir(&self, cx: &App) -> Option<PathBuf>;
     fn origin_id(&self, cx: &App) -> Option<u64>;
@@ -197,6 +203,10 @@ impl<T: Item + 'static> ItemHandle for Entity<T> {
 
     fn line_count(&self, cx: &App) -> Option<usize> {
         self.read(cx).line_count(cx)
+    }
+
+    fn mode_text(&self, cx: &App) -> Option<String> {
+        self.read(cx).mode_text(cx)
     }
 
     fn view_key(&self, cx: &App) -> Option<String> {
