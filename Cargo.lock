@@ -117,6 +117,7 @@ dependencies = [
  "search_ui",
  "serde",
  "serde_json",
+ "tasks",
  "terminal",
  "theme",
  "toml 0.8.23",
@@ -1522,6 +1523,7 @@ dependencies = [
  "ropey",
  "serde_json",
  "streaming-iterator",
+ "tasks",
  "theme",
  "toml 0.8.23",
  "tree-sitter",
@@ -5820,6 +5822,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1bbb9f3c5c463a01705937a24fdabc5047929ac764b2d5b9cf681c1f5041ed5"
 
 [[package]]
+name = "tasks"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5864,6 +5876,7 @@ dependencies = [
  "libc",
  "polling",
  "regex",
+ "tasks",
  "theme",
  "workspace",
 ]

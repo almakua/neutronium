@@ -17,6 +17,8 @@ pub struct State {
     // most recent first, for the file finder and the command palette
     pub recent_files: Vec<PathBuf>,
     pub recent_commands: Vec<String>,
+    // labels of the tasks run last, most recent first
+    pub recent_tasks: Vec<String>,
 }
 
 pub const MAX_RECENT: usize = 30;
@@ -38,6 +40,7 @@ impl Default for State {
             sidebar_position: None,
             recent_files: Vec::new(),
             recent_commands: Vec::new(),
+            recent_tasks: Vec::new(),
         }
     }
 }
@@ -165,6 +168,7 @@ mod tests {
             sidebar_position: Some(SidebarPosition::Right),
             recent_files: vec!["/a/x.rs".into()],
             recent_commands: vec!["app::Quit".into()],
+            recent_tasks: vec!["cargo test".into()],
         };
         let text = serde_json::to_string(&state).unwrap();
         assert_eq!(State::parse(&text), state);

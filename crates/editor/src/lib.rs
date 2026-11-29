@@ -20,6 +20,8 @@ mod render;
 pub mod scroll_lock;
 mod selection;
 mod syntax;
+mod testcases;
+mod testrun;
 mod text;
 mod wrap;
 
@@ -37,8 +39,9 @@ pub use intel::{
     CodeActions, Diag, DocumentSymbols, FindReferences, FormatDocument, GoToDefinition,
     GoToImplementation, GoToTypeDefinition, LspEvent, LspStore, NavigateBack, NavigateForward,
     NextDiagnostic, PickerItem, PickerSource, PickerSpec, PrevDiagnostic, RenameSymbol,
-    ServerState, ServerStatus, Severity, ShowDiagnostics, ShowHover, Target, ToggleInlayHints,
-    TriggerCompletion, WorkspaceSymbols, config_changed as lsp_config_changed,
+    ServerState, ServerStatus, Severity, ShowDiagnostics, ShowHover, Target, TaskProblem,
+    ToggleInlayHints, TriggerCompletion, WorkspaceSymbols, config_changed as lsp_config_changed,
     init_store as init_lsp, popup_actions_namespace, severity_by_path, workspace_symbols,
 };
+pub use testrun::{Mark, RunBus, RunRequest, TestMarks, run_bus};
 pub use text::Text;

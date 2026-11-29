@@ -90,6 +90,10 @@ pub struct Theme {
     pub inlay_hint_bg: Hsla,
     pub popover_bg: Hsla,
     pub popover_border: Hsla,
+    // status of tasks and tests
+    pub task_running: Hsla,
+    pub task_success: Hsla,
+    pub task_failed: Hsla,
     pub graph_lanes: [Hsla; 8],
     // terminal palette, indexed like ANSI_NAMES
     pub ansi: [Hsla; 16],
@@ -271,6 +275,9 @@ impl Theme {
             "inlay_hint_bg" => &mut self.inlay_hint_bg,
             "popover_bg" => &mut self.popover_bg,
             "popover_border" => &mut self.popover_border,
+            "task_running" => &mut self.task_running,
+            "task_success" => &mut self.task_success,
+            "task_failed" => &mut self.task_failed,
             _ => return,
         };
         *slot = color;
@@ -325,6 +332,9 @@ impl Theme {
             inlay_hint_bg: with(p.surface0, 0x80),
             popover_bg: c(p.mantle),
             popover_border: c(p.surface1),
+            task_running: c(p.yellow),
+            task_success: c(p.green),
+            task_failed: c(p.red),
             graph_lanes: palette8([
                 p.blue, p.green, p.yellow, p.mauve, p.teal, p.red, p.peach, p.pink,
             ]),
@@ -387,6 +397,9 @@ impl Theme {
             inlay_hint_bg: rgba(0x7f848e22).into(),
             popover_bg: rgb(0x21252b).into(),
             popover_border: rgb(0x3e4451).into(),
+            task_running: rgb(0xe5c07b).into(),
+            task_success: rgb(0x98c379).into(),
+            task_failed: rgb(0xe06c75).into(),
             graph_lanes: palette8([
                 0x61afef, 0x98c379, 0xe5c07b, 0xc678dd, 0x56b6c2, 0xe06c75, 0xd19a66, 0xabb2bf,
             ]),
@@ -449,6 +462,9 @@ impl Theme {
             inlay_hint_bg: rgba(0xa0a1a722).into(),
             popover_bg: rgb(0xeaeaeb).into(),
             popover_border: rgb(0xd3d3d4).into(),
+            task_running: rgb(0xc18401).into(),
+            task_success: rgb(0x50a14f).into(),
+            task_failed: rgb(0xe45649).into(),
             graph_lanes: palette8([
                 0x4078f2, 0x50a14f, 0xc18401, 0xa626a4, 0x0184bc, 0xe45649, 0x986801, 0x696c77,
             ]),

@@ -208,6 +208,7 @@ impl Terminal {
         let cursor_point = content.cursor.point;
         let cursor_shape = content.cursor.shape;
         let block_cursor = focused && cursor_shape == CursorShape::Block;
+        let task_links = self.task_underlines(&term, offset, rows);
 
         let mut builder = FrameBuilder {
             origin: bounds.origin,
@@ -280,7 +281,10 @@ impl Terminal {
             let linked = self
                 .hover
                 .as_ref()
-                .is_some_and(|h: &Hover| h.line == line && h.cols.contains(&col));
+                .is_some_and(|h: &Hover| h.line == line && h.cols.contains(&col))
+                || task_links
+                    .iter()
+                    .any(|(l, cols)| *l == line && cols.contains(&col));
             let underline = linked || flags.intersects(Flags::ALL_UNDERLINES);
             let strike = flags.contains(Flags::STRIKEOUT);
             let ch = if cell.c.is_control() { ' ' } else { cell.c };

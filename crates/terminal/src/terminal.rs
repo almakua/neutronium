@@ -31,7 +31,7 @@ use gpui::{
 };
 use regex::Regex;
 use theme::{Config, Theme};
-use workspace::Item;
+use workspace::{Item, ItemStatus};
 
 use crate::{
     color::indexed_rgb,
@@ -58,6 +58,43 @@ pub struct OpenPath {
 }
 
 impl EventEmitter<OpenPath> for Terminal {}
+
+// a task the terminal runs in place of an interactive shell
+#[derive(Clone, Debug)]
+pub struct TaskSpec {
+    pub label: String,
+    // handed to the login shell with `-c`
+    pub line: String,
+    pub cwd: PathBuf,
+    pub root: PathBuf,
+    pub env: Vec<(String, String)>,
+    pub matcher: tasks::Matcher,
+}
+
+// emitted once the process of a task is over and its output is complete
+pub struct TaskFinished {
+    pub spec: TaskSpec,
+    pub code: i32,
+    pub output: String,
+}
+
+impl EventEmitter<TaskFinished> for Terminal {}
+
+struct TaskInfo {
+    spec: TaskSpec,
+    status: ItemStatus,
+    // exit code seen before the output was drained
+    code: Option<i32>,
+}
+
+// the pty side of a terminal: the grid, the thread feeding it and the shell process
+struct Backend {
+    term: Arc<FairMutex<Term<Proxy>>>,
+    sender: EventLoopSender,
+    shared: Arc<Shared>,
+    pid: i32,
+    master_fd: i32,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
@@ -104,6 +141,7 @@ pub struct Terminal {
     title: Option<String>,
     cwd: PathBuf,
     exited: bool,
+    task: Option<TaskInfo>,
     // layout, refreshed by the view every frame
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) grid_size: (usize, usize),
@@ -126,6 +164,11 @@ pub struct Terminal {
     pub(crate) find: Option<FindState>,
     pub(crate) subscriptions: Vec<Subscription>,
     _events: Task<()>,
+}
+
+// the view key of the terminal running a task, so a rerun finds it again
+pub fn task_key(label: &str) -> String {
+    format!("task:{label}")
 }
 
 // quotes a path for the shell unless it only has safe characters
@@ -192,50 +235,69 @@ fn shell_env(id: u64) -> HashMap<String, String> {
 impl Terminal {
     // starts a login shell in `cwd`, falling back to the home directory
     pub fn spawn(cwd: Option<PathBuf>, cx: &mut App) -> io::Result<Entity<Self>> {
-        let config = cx.try_global::<Config>().cloned().unwrap_or_default();
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
-        let cwd = cwd
-            .filter(|p| p.is_dir())
-            .unwrap_or_else(|| PathBuf::from(&home));
+        Self::create(cwd, None, cx)
+    }
 
+    // runs a task through the login shell, the terminal stays open after it ends
+    pub fn spawn_task(spec: TaskSpec, cx: &mut App) -> io::Result<Entity<Self>> {
+        Self::create(Some(spec.cwd.clone()), Some(spec), cx)
+    }
+
+    fn options(id: u64, cwd: &Path, task: Option<&TaskSpec>, config: &Config) -> tty::Options {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
         let shell_path = config
             .terminal_shell
             .clone()
             .filter(|s| !s.is_empty())
             .or_else(|| std::env::var("SHELL").ok().filter(|s| !s.is_empty()))
             .unwrap_or_else(|| "/bin/zsh".into());
-        let integration =
-            shell::integration_dir().filter(|dir| shell::install_scripts(dir).is_ok());
-        let user_zdotdir = std::env::var("ZDOTDIR").ok();
-        let spec = shell::shell_spec(
-            &shell_path,
-            integration.as_deref(),
-            user_zdotdir.as_deref(),
-            &home,
-        );
         let mut env = shell_env(id);
-        env.extend(spec.env);
-
-        let options = tty::Options {
-            shell: Some(tty::Shell::new(spec.program, spec.args)),
-            working_directory: Some(cwd.clone()),
+        let shell = match task {
+            Some(spec) => {
+                env.extend(spec.env.iter().cloned());
+                tty::Shell::new(
+                    shell_path,
+                    vec!["-l".into(), "-c".into(), spec.line.clone()],
+                )
+            }
+            None => {
+                let integration =
+                    shell::integration_dir().filter(|dir| shell::install_scripts(dir).is_ok());
+                let user_zdotdir = std::env::var("ZDOTDIR").ok();
+                let spec = shell::shell_spec(
+                    &shell_path,
+                    integration.as_deref(),
+                    user_zdotdir.as_deref(),
+                    &home,
+                );
+                env.extend(spec.env);
+                tty::Shell::new(spec.program, spec.args)
+            }
+        };
+        tty::Options {
+            shell: Some(shell),
+            working_directory: Some(cwd.to_path_buf()),
             drain_on_exit: true,
             env,
-        };
-        let (cols, rows) = (80usize, 24usize);
-        let window_size = WindowSize {
-            num_lines: rows as u16,
-            num_cols: cols as u16,
-            cell_width: 8,
-            cell_height: 16,
-        };
+        }
+    }
 
+    // a pty with its grid and the channel its events arrive on
+    fn start(
+        options: &tty::Options,
+        id: u64,
+        window_size: WindowSize,
+        scrollback: usize,
+    ) -> io::Result<(Backend, mpsc::UnboundedReceiver<Event>)> {
+        let (cols, rows) = (
+            window_size.num_cols as usize,
+            window_size.num_lines as usize,
+        );
         let (tx, rx) = mpsc::unbounded();
         let shared = Arc::new(Shared::default());
         let proxy = Proxy::new(tx, shared.clone());
         let term_config = TermConfig {
-            scrolling_history: config.terminal_scrollback,
+            scrolling_history: scrollback,
             ..Default::default()
         };
         let term = Arc::new(FairMutex::new(Term::new(
@@ -243,7 +305,7 @@ impl Terminal {
             &TermSize::new(cols, rows),
             proxy.clone(),
         )));
-        let pty = tty::new(&options, window_size, id)?;
+        let pty = tty::new(options, window_size, id)?;
         let pid = pty.child().id() as i32;
         let master_fd = std::os::fd::AsRawFd::as_raw_fd(pty.file());
         let pty = ScanPty::new(pty, shared.clone())?;
@@ -251,34 +313,74 @@ impl Terminal {
         let sender = event_loop.channel();
         // the thread ends on shutdown or when the shell exits
         drop(event_loop.spawn());
+        let backend = Backend {
+            term,
+            sender,
+            shared,
+            pid,
+            master_fd,
+        };
+        Ok((backend, rx))
+    }
+
+    // handles the events of the pty thread, batched
+    fn listen(rx: mpsc::UnboundedReceiver<Event>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this: gpui::WeakEntity<Terminal>, cx| {
+            let mut rx = rx;
+            while let Some(first) = rx.next().await {
+                let mut batch = vec![first];
+                while let Ok(event) = rx.try_recv() {
+                    batch.push(event);
+                }
+                if this
+                    .update(cx, |this, cx| this.handle_events(batch, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    }
+
+    fn create(
+        cwd: Option<PathBuf>,
+        task: Option<TaskSpec>,
+        cx: &mut App,
+    ) -> io::Result<Entity<Self>> {
+        let config = cx.try_global::<Config>().cloned().unwrap_or_default();
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+        let cwd = cwd
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(|| PathBuf::from(&home));
+        let options = Self::options(id, &cwd, task.as_ref(), &config);
+        let (cols, rows) = (80usize, 24usize);
+        let window_size = WindowSize {
+            num_lines: rows as u16,
+            num_cols: cols as u16,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let (backend, rx) = Self::start(&options, id, window_size, config.terminal_scrollback)?;
 
         Ok(cx.new(|cx| {
-            let events = cx.spawn(async move |this: gpui::WeakEntity<Terminal>, cx| {
-                let mut rx = rx;
-                while let Some(first) = rx.next().await {
-                    let mut batch = vec![first];
-                    while let Ok(event) = rx.try_recv() {
-                        batch.push(event);
-                    }
-                    if this
-                        .update(cx, |this, cx| this.handle_events(batch, cx))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            });
+            let events = Self::listen(rx, cx);
             Self {
                 id,
-                term,
-                sender,
-                shared,
-                pid,
-                master_fd,
+                term: backend.term,
+                sender: backend.sender,
+                shared: backend.shared,
+                pid: backend.pid,
+                master_fd: backend.master_fd,
                 focus_handle: cx.focus_handle(),
                 title: None,
                 cwd,
                 exited: false,
+                task: task.map(|spec| TaskInfo {
+                    spec,
+                    status: ItemStatus::Running,
+                    code: None,
+                }),
                 bounds: Bounds::default(),
                 grid_size: (cols, rows),
                 cell_w: px(8.),
@@ -300,6 +402,102 @@ impl Terminal {
                 _events: events,
             }
         }))
+    }
+
+    // runs a task again in this terminal with a clean screen, a running one is stopped first
+    pub fn rerun(&mut self, spec: TaskSpec, cx: &mut Context<Self>) -> io::Result<()> {
+        self.stop_task();
+        let config = cx.try_global::<Config>().cloned().unwrap_or_default();
+        let options = Self::options(self.id, &spec.cwd, Some(&spec), &config);
+        let (backend, rx) = Self::start(
+            &options,
+            self.id,
+            self.window_size(),
+            config.terminal_scrollback,
+        )?;
+        let _ = self.sender.send(Msg::Shutdown);
+        self.term = backend.term;
+        self.sender = backend.sender;
+        self.shared = backend.shared;
+        self.pid = backend.pid;
+        self.master_fd = backend.master_fd;
+        self._events = Self::listen(rx, cx);
+        self.cwd = spec.cwd.clone();
+        self.title = None;
+        self.exited = false;
+        self.find = None;
+        self.hover = None;
+        self.task = Some(TaskInfo {
+            spec,
+            status: ItemStatus::Running,
+            code: None,
+        });
+        cx.notify();
+        Ok(())
+    }
+
+    // asks a running task to stop
+    pub fn stop_task(&self) {
+        if self
+            .task
+            .as_ref()
+            .is_some_and(|t| t.status == ItemStatus::Running)
+        {
+            unsafe { libc::killpg(self.pid, libc::SIGTERM) };
+        }
+    }
+
+    pub fn task_spec(&self) -> Option<&TaskSpec> {
+        self.task.as_ref().map(|t| &t.spec)
+    }
+
+    pub fn task_status(&self) -> Option<ItemStatus> {
+        self.task.as_ref().map(|t| t.status)
+    }
+
+    // everything the terminal shows or has scrolled away, wrapped rows joined
+    pub fn output_text(&self) -> String {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let columns = term.columns();
+        let mut out = String::new();
+        for line in (grid.topmost_line().0..=grid.bottommost_line().0).map(Line) {
+            let row = &grid[line];
+            let mut text = String::new();
+            for c in 0..columns {
+                let cell = &row[Column(c)];
+                if cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                {
+                    continue;
+                }
+                text.push(cell.c);
+            }
+            if row[Column(columns - 1)].flags.contains(Flags::WRAPLINE) {
+                out.push_str(&text);
+            } else {
+                out.push_str(text.trim_end());
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    // the process is over and the output drained: settle the status and tell the owner
+    fn finish_task(&mut self, cx: &mut Context<Self>) {
+        let output = self.output_text();
+        let Some(task) = self.task.as_mut() else {
+            return;
+        };
+        let code = task.code.unwrap_or(-1);
+        task.status = if code == 0 {
+            ItemStatus::Success
+        } else {
+            ItemStatus::Failed(code)
+        };
+        let spec = task.spec.clone();
+        cx.emit(TaskFinished { spec, code, output });
     }
 
     pub fn id(&self) -> u64 {
@@ -384,6 +582,18 @@ impl Terminal {
                 }
                 Event::TextAreaSizeRequest(format) => {
                     self.write(format(self.window_size()).into_bytes())
+                }
+                Event::ChildExit(status) if self.task.is_some() => {
+                    use std::os::unix::process::ExitStatusExt;
+                    let code = status.code().or(status.signal().map(|s| 128 + s));
+                    if let Some(task) = self.task.as_mut() {
+                        task.code = code;
+                    }
+                }
+                // the output is complete once the pty thread reports the exit
+                Event::Exit if self.task.is_some() => {
+                    self.finish_task(cx);
+                    redraw = true;
                 }
                 Event::Exit | Event::ChildExit(_) => {
                     self.exited = true;
@@ -727,26 +937,48 @@ impl Terminal {
 
     // text of a viewport row and the grid column of every char in it
     fn row_text(&self, line: Line) -> (String, Vec<usize>) {
-        let term = self.term.lock();
-        let row = &term.grid()[line];
-        let mut text = String::new();
-        let mut cols = Vec::new();
-        for c in 0..term.columns() {
-            let cell = &row[Column(c)];
-            if cell
-                .flags
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-            {
+        row_text_of(&self.term.lock(), line)
+    }
+
+    // grid columns of the task links on the visible rows, by row
+    pub(crate) fn task_underlines(
+        &self,
+        term: &Term<Proxy>,
+        offset: i32,
+        rows: usize,
+    ) -> Vec<(i32, Range<usize>)> {
+        let Some(task) = self
+            .task
+            .as_ref()
+            .filter(|t| t.spec.matcher != tasks::Matcher::None)
+        else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for line in -offset..rows as i32 - offset {
+            let (text, cols) = row_text_of(term, Line(line));
+            if text.trim().is_empty() {
                 continue;
             }
-            text.push(cell.c);
-            cols.push(c);
-            for &z in cell.zerowidth().unwrap_or_default() {
-                text.push(z);
-                cols.push(c);
+            for link in tasks::line_links(task.spec.matcher, &text) {
+                out.push((line, cols[link.range.start]..cols[link.range.end - 1] + 1));
             }
         }
-        (text, cols)
+        out
+    }
+
+    // the task specific link covering a char of the row, if the terminal runs a task
+    fn task_link(&self, text: &str, at: usize) -> Option<Target> {
+        let task = self.task.as_ref()?;
+        let link = tasks::line_links(task.spec.matcher, text)
+            .into_iter()
+            .find(|l| l.range.contains(&at))?;
+        let path = tasks::resolve(&link.path, &task.spec.cwd, &task.spec.root)?;
+        Some(Target::File {
+            path,
+            line: Some(link.line),
+            col: link.col,
+        })
     }
 
     // resolves a path link against the cwd, only existing files count
@@ -774,14 +1006,25 @@ impl Terminal {
         let line = row as i32 - self.term.lock().grid().display_offset() as i32;
         let (text, cols) = self.row_text(Line(line));
         let at = cols.partition_point(|&c| c <= col).checked_sub(1)?;
-        let link = link_at(&text, at)?;
-        let target = match link.kind {
-            LinkKind::Url(url) => Target::Url(url),
-            LinkKind::Path { path, line, col } => self.resolve_path(&path, line, col)?,
+        let task = self.task.as_ref().and_then(|t| {
+            let links = tasks::line_links(t.spec.matcher, &text);
+            let link = links.into_iter().find(|l| l.range.contains(&at))?;
+            Some((self.task_link(&text, at)?, link.range))
+        });
+        let (target, range) = match task {
+            Some(found) => found,
+            None => {
+                let link = link_at(&text, at)?;
+                let target = match link.kind {
+                    LinkKind::Url(url) => Target::Url(url),
+                    LinkKind::Path { path, line, col } => self.resolve_path(&path, line, col)?,
+                };
+                (target, link.range)
+            }
         };
         // end column covers the last char, wide chars take two cells
-        let first = cols[link.range.start];
-        let last = cols[link.range.end - 1];
+        let first = cols[range.start];
+        let last = cols[range.end - 1];
         Some(Hover {
             line,
             cols: first..last + 1,
@@ -1063,6 +1306,29 @@ impl Terminal {
     }
 }
 
+// text of a row of the grid and the column of every char in it
+fn row_text_of(term: &Term<Proxy>, line: Line) -> (String, Vec<usize>) {
+    let row = &term.grid()[line];
+    let mut text = String::new();
+    let mut cols = Vec::new();
+    for c in 0..term.columns() {
+        let cell = &row[Column(c)];
+        if cell
+            .flags
+            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        {
+            continue;
+        }
+        text.push(cell.c);
+        cols.push(c);
+        for &z in cell.zerowidth().unwrap_or_default() {
+            text.push(z);
+            cols.push(c);
+        }
+    }
+    (text, cols)
+}
+
 impl Drop for Terminal {
     fn drop(&mut self) {
         let _ = self.sender.send(Msg::Shutdown);
@@ -1077,6 +1343,9 @@ impl Focusable for Terminal {
 
 impl Item for Terminal {
     fn title(&self, _: &App) -> SharedString {
+        if let Some(task) = &self.task {
+            return task.spec.label.clone().into();
+        }
         match self.title.as_deref().filter(|t| !t.is_empty()) {
             Some(title) => title.to_string().into(),
             None => file_name_of(&self.cwd),
@@ -1088,6 +1357,10 @@ impl Item for Terminal {
     }
 
     fn saved(&self, _: &App) -> Option<workspace::SavedItem> {
+        // a task is started on demand, not brought back
+        if self.task.is_some() {
+            return None;
+        }
         Some(workspace::SavedItem::Terminal {
             cwd: self.cwd.clone(),
         })
@@ -1111,6 +1384,14 @@ impl Item for Terminal {
         Some(self.id)
     }
 
+    fn view_key(&self) -> Option<String> {
+        self.task.as_ref().map(|t| task_key(&t.spec.label))
+    }
+
+    fn status(&self, _: &App) -> Option<ItemStatus> {
+        self.task_status()
+    }
+
     fn is_terminal(&self) -> bool {
         true
     }
@@ -1123,6 +1404,10 @@ impl Item for Terminal {
     fn busy_reason(&self, _: &App) -> Option<String> {
         if self.exited {
             return None;
+        }
+        if let Some(task) = &self.task {
+            return (task.status == ItemStatus::Running)
+                .then(|| format!("task {} is running", task.spec.label));
         }
         let foreground = unsafe { libc::tcgetpgrp(self.master_fd) };
         (foreground > 0 && foreground != self.pid).then(|| "a process is running".to_string())

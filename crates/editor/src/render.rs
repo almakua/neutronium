@@ -261,6 +261,7 @@ impl Editor {
         }
         let diags = self.lsp_diags_in(text.line_start(first_line)..text.line_end(last_line), cx);
         let link = self.lsp.link.clone();
+        let tests = self.test_cases(cx);
         let hint_style = HighlightStyle {
             color: Some(theme.inlay_hint_fg),
             background_color: Some(theme.inlay_hint_bg),
@@ -439,6 +440,11 @@ impl Editor {
             } else {
                 None
             };
+            let test_mark = if sub == 0 && !mini {
+                self.test_gutter(line, &tests, &theme, cx)
+            } else {
+                None
+            };
             rows.push(
                 div()
                     .h(lh)
@@ -459,7 +465,8 @@ impl Editor {
                             })
                             .children(number)
                             .children(marker)
-                            .children(lsp_mark),
+                            .children(lsp_mark)
+                            .children(test_mark),
                     )
                     .child(
                         div()
@@ -510,7 +517,7 @@ impl Render for Editor {
         self.gutter_w = if self.mini.is_some() {
             px(4.)
         } else {
-            self.char_w * digits as f32 + px(42.)
+            self.char_w * digits as f32 + px(56.)
         };
 
         let cols = if self.soft_wrap {

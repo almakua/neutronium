@@ -23,7 +23,7 @@ pub use diagnostics::{Diag, Severity};
 pub use nav::workspace_symbols;
 pub use store::{
     LspEvent, LspStore, PickerItem, PickerSource, PickerSpec, ServerState, ServerStatus, Target,
-    init_store, severity_by_path,
+    TaskProblem, init_store, severity_by_path,
 };
 
 pub(crate) use actions::LspView;

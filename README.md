@@ -235,6 +235,35 @@ Each terminal runs your login shell (`$SHELL`, zsh and bash get a small integrat
 
 Mouse: wheel scrolls history, drag selects, double and triple click select word and line, shift+click extends. Programs that ask for the mouse (vim, htop, tmux) get it, hold shift to select instead. Alt acts as meta. While a terminal is focused, cmd+k is clear, so use cmd+alt+arrows to move between panes.
 
+## Tasks and tests
+
+Tasks come from the manifests of the opened folder and are found again when one changes: cargo (build, run, test, clippy and check for the root and for every workspace member, plus every bin and example), `package.json` scripts (npm, pnpm, yarn or bun by lockfile), Makefile targets, justfile recipes (`just --summary` when installed), Python (`pytest`, `python3 -m pkg` for packages with a `__main__.py`) and Go (build, test, run). Your own live in `.neutronium/tasks.toml` and replace detected ones with the same label:
+
+```toml
+[[task]]
+label = "serve"
+command = "cargo run --release"
+args = ["--", "${file}"]
+cwd = ""                           # relative to the folder
+env = { RUST_LOG = "debug" }
+problem_matcher = "rustc"          # rustc, go, tsc, eslint, python, pytest, gcc or none
+```
+
+Variables work in the command, arguments, cwd and env: `${file}`, `${fileDirname}`, `${relativeFile}`, `${root}`, `${line}`, `${selectedText}` and `${env:NAME}`. They refer to the file in front, also while a terminal has the focus.
+
+| Key | Action |
+| --- | --- |
+| cmd+shift+r | task picker (recent first, the source is the badge) |
+| cmd+alt+r | run the last task again |
+| cmd+alt+t | run the test at the cursor (else the module, class or describe block around it) |
+| cmd+alt+shift+t | run the last test run again |
+
+The palette also has Stop Task, Run Tests In File, Run All Tests and Show Tests. A task runs through your login shell in a terminal that opens as a new pane right of the editors, the next run of the same task reuses and clears that tab. The tab shows the label and a dot for running, success or failure (right click it to stop or rerun). Locations of the task's matcher are underlined, cmd+click opens them, and they join the problems list (source "task", replaced on every run, so f8 steps through them).
+
+Tests are found with tree-sitter in Rust (`#[test]`, `#[tokio::test]`, `mod tests`), Python (`test_*`, `Test*` classes, unittest cases), Go (`TestXxx(t *testing.T)`) and JS and TS (`test`, `it`, `describe`). A play sign in the gutter runs one (right click for run and debug, debug comes with phase 12) and turns into a check or a cross with its last result. Commands: `cargo test -p pkg --lib path::to::test -- --exact`, `pytest file::Class::test -rA`, `go test -v ./pkg -run '^TestXxx$'`, `npx vitest run file -t name` or `npx jest file -t name` (vitest when it is in `package.json`). Results are read from the output (cargo, pytest, go) or a json report in a temp file (vitest, jest). The Tests tab of the sidebar lists them by file with status, duration and the first lines of a failure, click opens the test, the buttons run a file, a test or everything, and the filter keeps failures. All test runs share one terminal tab.
+
+Theme slots: `task_running`, `task_success`, `task_failed`
+
 ## neu
 
 `neu` talks to the running Neutronium through a Unix socket (`~/Library/Application Support/neutronium/neu.sock`). Integrated terminals have it on `PATH` and know their instance through `NEUTRONIUM_SOCKET` and `NEUTRONIUM_TERMINAL_ID`.

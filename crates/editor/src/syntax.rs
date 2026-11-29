@@ -7,7 +7,9 @@ use tree_sitter::{InputEdit, Parser, Point, QueryCursor, Tree};
 use crate::{
     Text,
     language::{Language, Slot, is_literal_kind},
+    testcases::discover,
 };
+use tasks::TestCase;
 
 // parse state of one buffer: the last tree plus the edits it has not seen yet
 #[derive(Default)]
@@ -17,6 +19,8 @@ pub struct Syntax {
     // edits since the running parse started, replayed on its result
     pending: Vec<InputEdit>,
     pub in_flight: bool,
+    // tests found in the last finished parse
+    tests: Vec<TestCase>,
 }
 
 // everything a background parse needs, detached from the buffer
@@ -26,15 +30,28 @@ pub struct ParseJob {
     language: &'static Language,
 }
 
+// what a background parse produced
+pub struct Parsed {
+    tree: Option<Tree>,
+    tests: Vec<TestCase>,
+}
+
 impl ParseJob {
-    pub fn run(self) -> Option<Tree> {
+    pub fn run(self) -> Parsed {
         // compile the query here so the main thread never pays for it
         let _ = self.language.query();
         let mut parser = Parser::new();
-        parser.set_language(&self.language.grammar()).ok()?;
         let rope = &self.rope;
         let mut callback = |byte: usize, _: Point| chunk_at(rope, byte);
-        parser.parse_with_options(&mut callback, self.old_tree.as_ref(), None)
+        let tree = parser
+            .set_language(&self.language.grammar())
+            .ok()
+            .and_then(|_| parser.parse_with_options(&mut callback, self.old_tree.as_ref(), None));
+        let tests = tree
+            .as_ref()
+            .map(|tree| discover(self.language.name, tree, rope))
+            .unwrap_or_default();
+        Parsed { tree, tests }
     }
 }
 
@@ -63,7 +80,12 @@ impl Syntax {
     pub fn set_language(&mut self, language: Option<&'static Language>) {
         self.language = language;
         self.tree = None;
+        self.tests.clear();
         self.pending.clear();
+    }
+
+    pub fn tests(&self) -> &[TestCase] {
+        &self.tests
     }
 
     pub fn has_tree(&self) -> bool {
@@ -92,9 +114,10 @@ impl Syntax {
     }
 
     // installs a finished parse, true when more edits arrived meanwhile and a new one is due
-    pub fn finish_parse(&mut self, tree: Option<Tree>) -> bool {
+    pub fn finish_parse(&mut self, parsed: Parsed) -> bool {
         self.in_flight = false;
-        if let Some(mut tree) = tree {
+        if let Some(mut tree) = parsed.tree {
+            self.tests = parsed.tests;
             for edit in &self.pending {
                 tree.edit(edit);
             }

@@ -4,6 +4,7 @@ mod root;
 mod session;
 mod settings;
 mod state;
+mod tests_panel;
 
 use std::{
     path::{Path, PathBuf},
@@ -47,7 +48,15 @@ actions!(
         OpenSettings,
         OpenKeymapFile,
         OpenConfigFile,
-        SelectTheme
+        SelectTheme,
+        RunTask,
+        RerunTask,
+        StopTask,
+        RunTestAtCursor,
+        RunTestsInFile,
+        RunAllTests,
+        RerunTests,
+        ShowTests
     ]
 );
 
@@ -336,6 +345,10 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-alt-h", FileHistory, None),
         KeyBinding::new("cmd-n", NewWindow, None),
         KeyBinding::new("cmd-t", NewFile, None),
+        KeyBinding::new("cmd-shift-r", RunTask, None),
+        KeyBinding::new("cmd-alt-r", RerunTask, None),
+        KeyBinding::new("cmd-alt-t", RunTestAtCursor, None),
+        KeyBinding::new("cmd-alt-shift-t", RerunTests, None),
         KeyBinding::new("cmd-w", CloseTab, None),
         KeyBinding::new("ctrl-`", NewTerminal, None),
         KeyBinding::new("cmd-shift-t", NewTerminalTab, None),

@@ -48,6 +48,7 @@ grep-matcher = "0.1"
 search = { path = "crates/search" }
 search_ui = { path = "crates/search_ui" }
 lsp = { path = "crates/lsp" }
+tasks = { path = "crates/tasks" }
 
 [profile.release]
 opt-level = 3

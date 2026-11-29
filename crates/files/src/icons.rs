@@ -71,6 +71,8 @@ icons!(
     "whole-word",
     "regex",
     "replace",
+    "flask",
+    "play",
 );
 
 // serves the embedded icons to gpui's `svg()`

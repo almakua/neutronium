@@ -11,6 +11,7 @@ workspace.workspace = true
 git.workspace = true
 regex.workspace = true
 lsp.workspace = true
+tasks.workspace = true
 futures.workspace = true
 serde_json.workspace = true
 toml.workspace = true

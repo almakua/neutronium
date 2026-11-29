@@ -36,6 +36,27 @@ use crate::{
 
 pub type ServerKey = (&'static str, PathBuf);
 
+// the key task problems are stored under, next to the ones of servers
+fn task_key() -> ServerKey {
+    ("task", PathBuf::new())
+}
+
+// the key of files followed without a server
+fn serverless_key() -> ServerKey {
+    ("", PathBuf::new())
+}
+
+// a problem found in the output of a task: 1 based line and column, `len` chars to underline
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaskProblem {
+    pub path: PathBuf,
+    pub line: usize,
+    pub col: usize,
+    pub len: usize,
+    pub severity: Severity,
+    pub message: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServerState {
     Starting,
@@ -144,6 +165,8 @@ pub struct LspStore {
     servers: HashMap<ServerKey, Server>,
     docs: HashMap<EntityId, Doc>,
     raw_diags: HashMap<PathBuf, HashMap<ServerKey, Vec<Diagnostic>>>,
+    // files that hold problems found in task output
+    task_paths: HashSet<PathBuf>,
     noticed: HashSet<&'static str>,
     pub diag_generation: u64,
     quitting: bool,
@@ -281,6 +304,7 @@ impl LspStore {
             servers: HashMap::new(),
             docs: HashMap::new(),
             raw_diags: HashMap::new(),
+            task_paths: HashSet::new(),
             noticed: HashSet::new(),
             diag_generation: 0,
             quitting: false,
@@ -362,6 +386,58 @@ impl LspStore {
         self.docs.get(&buffer).map_or(&[], |d| d.diags.as_slice())
     }
 
+    // replaces the problems of the last task run, they show up like server diagnostics
+    pub fn set_task_problems(&mut self, problems: Vec<TaskProblem>, cx: &mut Context<Self>) {
+        let mut touched: HashSet<PathBuf> = std::mem::take(&mut self.task_paths);
+        for path in &touched {
+            if let Some(per_server) = self.raw_diags.get_mut(path) {
+                per_server.remove(&task_key());
+                if per_server.is_empty() {
+                    self.raw_diags.remove(path);
+                }
+            }
+        }
+        let mut by_path: HashMap<PathBuf, Vec<Diagnostic>> = HashMap::new();
+        for p in problems {
+            let start = types::Position::new(
+                p.line.saturating_sub(1) as u32,
+                p.col.saturating_sub(1) as u32,
+            );
+            let end = types::Position::new(start.line, start.character + p.len.max(1) as u32);
+            by_path.entry(p.path).or_default().push(Diagnostic {
+                range: types::Range::new(start, end),
+                severity: Some(match p.severity {
+                    Severity::Error => types::DiagnosticSeverity::ERROR,
+                    Severity::Warning => types::DiagnosticSeverity::WARNING,
+                    Severity::Info => types::DiagnosticSeverity::INFORMATION,
+                    Severity::Hint => types::DiagnosticSeverity::HINT,
+                }),
+                source: Some("task".into()),
+                message: p.message,
+                ..Default::default()
+            });
+        }
+        for (path, diags) in by_path {
+            touched.insert(path.clone());
+            self.raw_diags
+                .entry(path.clone())
+                .or_default()
+                .insert(task_key(), diags);
+            self.task_paths.insert(path);
+        }
+        let open: Vec<EntityId> = self
+            .docs
+            .iter()
+            .filter(|(_, d)| touched.contains(&d.path))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in open {
+            self.resolve_doc_diagnostics(id, cx);
+        }
+        self.diag_generation += 1;
+        cx.emit(LspEvent::DiagnosticsChanged);
+    }
+
     pub fn format_on_save(&self, buffer: EntityId) -> bool {
         let Some(doc) = self.docs.get(&buffer) else {
             return false;
@@ -380,8 +456,9 @@ impl LspStore {
         self.raw_diags
             .get(path)
             .map(|m| {
-                m.values()
-                    .flatten()
+                m.iter()
+                    .filter(|(key, _)| key.0 != "task")
+                    .flat_map(|(_, diags)| diags)
                     .filter(|d| {
                         (d.range.start.line, d.range.start.character)
                             <= (range.end.line, range.end.character)
@@ -467,7 +544,8 @@ impl LspStore {
             return;
         };
         if let Some(doc) = self.docs.get(&id) {
-            if doc.path == path {
+            // a file without a server is looked at again, one may be available now
+            if doc.path == path && doc.key != serverless_key() {
                 return;
             }
             self.detach(id, cx);
@@ -476,9 +554,10 @@ impl LspStore {
             return;
         };
         let root = registry::find_root(&path, self.window_root.as_deref(), lang.key);
-        let Some(key) = self.ensure_server(lang, root, cx) else {
-            return;
-        };
+        // without a server the file is still followed, for the problems of tasks
+        let key = self
+            .ensure_server(lang, root, cx)
+            .unwrap_or_else(serverless_key);
         let subscriptions = vec![
             cx.subscribe(buffer, move |this, buffer, event: &BufferEvent, cx| {
                 this.on_buffer_event(id, &buffer, event, cx)
@@ -498,6 +577,7 @@ impl LspStore {
             },
         );
         self.open_doc(id, cx);
+        self.resolve_doc_diagnostics(id, cx);
     }
 
     fn detach(&mut self, id: EntityId, _cx: &mut Context<Self>) {
@@ -1262,6 +1342,34 @@ mod tests {
         assert_eq!(notices.borrow().len(), 1);
         assert!(notices.borrow()[0].contains("No language server for Rust"));
         assert!(store.read_with(cx, |s, _| s.status().is_empty()));
+    }
+
+    #[gpui::test]
+    fn task_problems_show_up_without_a_server_and_are_replaced(cx: &mut TestAppContext) {
+        let (store, _notices) = setup(cx, &["definitely-not-installed-lsp"]);
+        let buffer = open(cx, &store, "t.rs");
+        let path = buffer.read_with(cx, |b, _| b.path().unwrap().to_path_buf());
+        let problem = |message: &str| TaskProblem {
+            path: path.clone(),
+            line: 1,
+            col: 4,
+            len: 4,
+            severity: Severity::Error,
+            message: message.into(),
+        };
+        store.update(cx, |s, cx| s.set_task_problems(vec![problem("first")], cx));
+        let diags = store.read_with(cx, |s, _| s.diagnostics(buffer.entity_id()).to_vec());
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].range, 3..7);
+        assert_eq!(diags[0].message, "first");
+        assert_eq!(store.read_with(cx, |s, _| s.counts()), (1, 0));
+        // a rerun replaces them, an empty run clears them
+        store.update(cx, |s, cx| s.set_task_problems(vec![problem("second")], cx));
+        let diags = store.read_with(cx, |s, _| s.diagnostics(buffer.entity_id()).to_vec());
+        assert_eq!(diags[0].message, "second");
+        store.update(cx, |s, cx| s.set_task_problems(Vec::new(), cx));
+        assert!(store.read_with(cx, |s, _| s.diagnostics(buffer.entity_id()).is_empty()));
+        assert_eq!(store.read_with(cx, |s, _| s.counts()), (0, 0));
     }
 
     #[gpui::test]

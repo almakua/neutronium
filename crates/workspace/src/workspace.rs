@@ -51,6 +51,8 @@ pub enum WorkspaceEvent {
     },
     // a split was asked while a terminal is active, the owner starts a new one next to it
     SplitTerminal(Axis),
+    // a tab was right clicked, the owner offers what can be done with it
+    TabMenu(EntityId),
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -145,6 +147,14 @@ impl Workspace {
 
     pub fn active_item(&self) -> Option<&dyn ItemHandle> {
         self.layout.active_item().map(|i| i.handle.as_ref())
+    }
+
+    // the item files go to: the active one unless it is a terminal, else the one in the pane
+    // that was in front last. Tasks and tests act on this item
+    pub fn file_item(&self, cx: &App) -> Option<&dyn ItemHandle> {
+        let pane = self.layout.target_pane(|i| i.handle.is_terminal(cx))?;
+        let item = self.layout.pane(pane)?.active_item()?;
+        Some(item.handle.as_ref())
     }
 
     pub fn active_pane(&self) -> PaneId {
@@ -293,6 +303,45 @@ impl Workspace {
         }
         self.show_tab(pane, ix, focus, window, cx);
         true
+    }
+
+    pub fn item_by_id(&self, id: EntityId, cx: &App) -> Option<Box<dyn ItemHandle>> {
+        let _ = cx;
+        self.layout
+            .items()
+            .find(|(_, item)| item.handle.item_id() == id)
+            .map(|(_, item)| item.handle.boxed_clone())
+    }
+
+    // the item with this view key, shown or not
+    pub fn item_by_key(&self, key: &str, cx: &App) -> Option<Box<dyn ItemHandle>> {
+        self.layout
+            .items()
+            .find(|(_, item)| item.handle.view_key(cx).as_deref() == Some(key))
+            .map(|(_, item)| item.handle.boxed_clone())
+    }
+
+    // puts a task terminal in a new pane right of the pane files go to, the active pane
+    // when that is the only one that can take it
+    pub fn open_beside_files(
+        &mut self,
+        item: Box<dyn ItemHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let base = self
+            .layout
+            .target_pane(|i| i.handle.is_terminal(cx))
+            .unwrap_or(self.layout.active());
+        self.layout.set_active(base);
+        self.place_at(
+            base,
+            item,
+            DropZone::Center,
+            Some((Axis::Horizontal, Side::After)),
+            window,
+            cx,
+        );
     }
 
     // true when a terminal with this origin id is open here

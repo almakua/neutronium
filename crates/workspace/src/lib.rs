@@ -8,7 +8,7 @@ mod workspace;
 #[cfg(test)]
 mod tests;
 
-pub use item::{DiskState, Item, ItemHandle};
+pub use item::{DiskState, Item, ItemHandle, ItemStatus};
 pub use layout::{DropZone, Layout, PaneState};
 pub use session::{SavedItem, SavedLayout, SavedNode, SavedPane};
 pub use split_tree::{Axis, Direction, PaneId, Side, SplitPath, SplitTree};

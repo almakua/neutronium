@@ -44,6 +44,8 @@ use crate::{
     state::{self, MAX_SIDEBAR, MIN_SIDEBAR},
 };
 
+mod runner;
+
 const TITLEBAR_HEIGHT: f32 = 36.;
 const STATUSBAR_HEIGHT: f32 = 24.;
 
@@ -52,6 +54,7 @@ enum SidebarTab {
     Files,
     Search,
     Git,
+    Tests,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -106,6 +109,7 @@ pub struct Root {
     // last session written or scheduled, and the pending write
     last_session: Option<Session>,
     session_task: Option<gpui::Task<()>>,
+    runner: runner::RunnerState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -147,6 +151,7 @@ impl Root {
                     WorkspaceEvent::SplitTerminal(axis) => {
                         this.new_terminal(None, Some(*axis), window, cx)
                     }
+                    WorkspaceEvent::TabMenu(item) => this.tab_menu(*item, window, cx),
                 },
             ),
             // the git status may have changed while the window was in the background
@@ -169,6 +174,8 @@ impl Root {
         if let Some(store) = &lsp {
             subscriptions.push(cx.subscribe_in(store, window, Self::on_lsp_event));
         }
+        let bus = editor::run_bus(cx);
+        subscriptions.push(cx.subscribe_in(&bus, window, Self::on_run_request));
         if let Some(hub) = reload::hub(cx) {
             subscriptions.push(cx.observe(&hub, |_, _, cx| cx.notify()));
         }
@@ -207,6 +214,7 @@ impl Root {
                 .map_or(SidebarPosition::Left, |c| c.sidebar_position),
             last_session: None,
             session_task: None,
+            runner: runner::RunnerState::default(),
             _subscriptions: subscriptions,
         };
         if let Some(folder) = folder {
@@ -245,6 +253,7 @@ impl Root {
         self.search = Some(search);
         self.overlay = None;
         self.folder = Some(folder.clone());
+        self.setup_runner(&folder, window, cx);
         self.workspace
             .update(cx, |ws, cx| ws.set_has_root(true, cx));
         if let Some(store) = &self.lsp {
@@ -449,6 +458,7 @@ impl Root {
             }
             FilesEvent::History(path) => self.open_history(Some(path.clone()), window, cx),
             FilesEvent::PathsChanged(paths) => {
+                self.paths_changed_for_tasks(paths, cx);
                 if let Some(store) = &self.lsp {
                     store.update(cx, |store, _| store.paths_changed(paths));
                 }
@@ -736,6 +746,7 @@ impl Root {
             SidebarTab::Files => "files",
             SidebarTab::Search => "search",
             SidebarTab::Git => "git",
+            SidebarTab::Tests => "tests",
         }
     }
 
@@ -792,6 +803,7 @@ impl Root {
         self.sidebar_tab = match saved.sidebar_tab.as_str() {
             "search" => SidebarTab::Search,
             "git" => SidebarTab::Git,
+            "tests" => SidebarTab::Tests,
             _ => SidebarTab::Files,
         };
         let items: Vec<Vec<Option<Box<dyn ItemHandle>>>> = saved
@@ -1478,6 +1490,26 @@ impl Root {
         }
     }
 
+    // makes file links of a terminal open in this window
+    fn watch_terminal(
+        &mut self,
+        terminal: &Entity<Terminal>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.subscribe_in(terminal, window, |this, _, event: &OpenPath, window, cx| {
+            let spec = PathSpec {
+                path: event.path.to_string_lossy().into_owned(),
+                line: event.line,
+                col: event.col,
+            };
+            if let Err(err) = this.open_files(&[spec], Mode::Tab, None, None, window, cx) {
+                eprintln!("{err}");
+            }
+        })
+        .detach();
+    }
+
     // a shell in `cwd` whose file links open in this window
     fn spawn_terminal(
         &mut self,
@@ -1492,21 +1524,7 @@ impl Root {
                 return None;
             }
         };
-        cx.subscribe_in(
-            &terminal,
-            window,
-            |this, _, event: &OpenPath, window, cx| {
-                let spec = PathSpec {
-                    path: event.path.to_string_lossy().into_owned(),
-                    line: event.line,
-                    col: event.col,
-                };
-                if let Err(err) = this.open_files(&[spec], Mode::Tab, None, None, window, cx) {
-                    eprintln!("{err}");
-                }
-            },
-        )
-        .detach();
+        self.watch_terminal(&terminal, window, cx);
         Some(terminal)
     }
 
@@ -1615,12 +1633,16 @@ impl Root {
             .search
             .clone()
             .filter(|_| self.sidebar_tab == SidebarTab::Search);
+        let tests = self
+            .tests_panel()
+            .filter(|_| self.sidebar_tab == SidebarTab::Tests);
         let body = match (&self.panel, git_panel) {
             _ if search.is_some() => {
                 let search = search.unwrap();
                 search.update(cx, |panel, _| panel.set_width(width));
                 div().size_full().child(search).into_any_element()
             }
+            _ if tests.is_some() => div().size_full().child(tests.unwrap()).into_any_element(),
             (_, Some(git_panel)) => div().size_full().child(git_panel).into_any_element(),
             (Some(panel), None) => {
                 panel.update(cx, |panel, _| panel.set_width(width));
@@ -1761,6 +1783,13 @@ impl Root {
                 "icons/git-branch.svg",
                 SidebarTab::Git,
                 changes,
+                cx,
+            ))
+            .child(tab(
+                "tab-tests",
+                "icons/flask.svg",
+                SidebarTab::Tests,
+                self.failed_tests(),
                 cx,
             ))
             .child(div().flex_1())
@@ -2152,6 +2181,14 @@ impl Render for Root {
             .on_action(cx.listener(Self::open_config_file))
             .on_action(cx.listener(Self::workspace_symbols))
             .on_action(cx.listener(Self::show_diagnostics))
+            .on_action(cx.listener(Self::run_task_picker))
+            .on_action(cx.listener(Self::rerun_task))
+            .on_action(cx.listener(Self::stop_task))
+            .on_action(cx.listener(Self::run_test_at_cursor))
+            .on_action(cx.listener(Self::run_tests_in_file))
+            .on_action(cx.listener(Self::run_all_tests))
+            .on_action(cx.listener(Self::rerun_tests))
+            .on_action(cx.listener(Self::show_tests))
             .on_action(cx.listener(|this, _: &NavigateBack, window, cx| {
                 this.navigate_history(true, window, cx)
             }))

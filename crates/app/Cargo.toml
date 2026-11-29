@@ -13,6 +13,7 @@ gpui.workspace = true
 theme.workspace = true
 workspace.workspace = true
 terminal.workspace = true
+tasks.workspace = true
 ipc.workspace = true
 futures.workspace = true
 files.workspace = true

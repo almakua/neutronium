@@ -17,6 +17,14 @@ pub enum DiskState {
     Deleted,
 }
 
+// progress of the process an item stands for, drawn as a dot in its tab
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemStatus {
+    Running,
+    Success,
+    Failed(i32),
+}
+
 // something a pane can show, rendered through gpui `Render`
 pub trait Item: Render + Focusable + Sized {
     fn title(&self, cx: &App) -> SharedString;
@@ -116,6 +124,11 @@ pub trait Item: Render + Focusable + Sized {
     fn saved(&self, _cx: &App) -> Option<SavedItem> {
         None
     }
+
+    // the state of the task the item runs, if it is one
+    fn status(&self, _cx: &App) -> Option<ItemStatus> {
+        None
+    }
 }
 
 // object safe view of an item, implemented for every `Entity<impl Item>`
@@ -140,6 +153,7 @@ pub trait ItemHandle {
     fn save(&self, window: &mut Window, cx: &mut App) -> Task<bool>;
     fn duplicate(&self, window: &mut Window, cx: &mut App) -> Option<Box<dyn ItemHandle>>;
     fn saved(&self, cx: &App) -> Option<SavedItem>;
+    fn status(&self, cx: &App) -> Option<ItemStatus>;
     fn boxed_clone(&self) -> Box<dyn ItemHandle>;
     fn to_any(&self) -> AnyView;
     fn focus_handle(&self, cx: &App) -> FocusHandle;
@@ -228,6 +242,10 @@ impl<T: Item + 'static> ItemHandle for Entity<T> {
 
     fn saved(&self, cx: &App) -> Option<SavedItem> {
         self.read(cx).saved(cx)
+    }
+
+    fn status(&self, cx: &App) -> Option<ItemStatus> {
+        self.read(cx).status(cx)
     }
 
     fn boxed_clone(&self) -> Box<dyn ItemHandle> {

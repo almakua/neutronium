@@ -5,7 +5,7 @@ use gpui::{
 use theme::Theme;
 
 use crate::{
-    DiskState, DraggedPaths,
+    DiskState, DraggedPaths, ItemStatus,
     layout::DropZone,
     split_tree::PaneId,
     workspace::{DraggedTab, Hint, TabDragPreview, Workspace, WorkspaceEvent},
@@ -48,6 +48,11 @@ impl Workspace {
                 let disk = self.disk_state_of(pane, ix, cx);
                 let title = handle.title(cx);
                 let tint = handle.path(cx).and_then(|p| crate::path_tint(&p, cx));
+                let status = handle.status(cx).map(|status| match status {
+                    ItemStatus::Running => theme.task_running,
+                    ItemStatus::Success => theme.task_success,
+                    ItemStatus::Failed(_) => theme.task_failed,
+                });
 
                 // close button, replaces the dirty dot while hovering
                 let slot = div()
@@ -129,6 +134,10 @@ impl Workspace {
                             this.request_close_item(item_id, window, cx)
                         }),
                     )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |_, _, _, cx| cx.emit(WorkspaceEvent::TabMenu(item_id))),
+                    )
                     .on_drag(drag, move |_, _, _, cx| {
                         let title = drag_title.clone();
                         cx.new(|_| TabDragPreview::new(title))
@@ -149,6 +158,9 @@ impl Workspace {
                                 .rounded_full()
                                 .bg(theme.git_modified),
                         )
+                    })
+                    .when_some(status, |d, color| {
+                        d.child(div().flex_none().size(px(7.)).rounded_full().bg(color))
                     })
                     .child(
                         div()

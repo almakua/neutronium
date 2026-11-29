@@ -9,4 +9,4 @@ mod search;
 mod shell;
 mod terminal;
 
-pub use terminal::{OpenPath, Terminal, init};
+pub use terminal::{OpenPath, TaskFinished, TaskSpec, Terminal, init, task_key};

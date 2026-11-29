@@ -71,8 +71,9 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 8 done: default keymap is a snapshot of registered bindings (no single table), keymap entries accept only actions without data, settings dropdowns expand inline, startup 115 to 140ms release
 - Phase 8.1 done: nerd symbols as fallback everywhere, default font first installed Nerd Font Mono, titlebar filler areas zoom on double click
 - Phase 8.2 done: `neu <dir>` still opens a new window even if a rootless one exists
+- Phase 9 done: tests found by tree-sitter tree walk, go test -v text parsing, task links need cmd+click, all test runs share one "tests" tab, just recipes only parsed (just not installed)
 
-## Phase 9: Tasks and tests (current)
+## Phase 9: Tasks and tests
 
 Detection, task model, variable expansion, output problem matchers and test result parsing in a gpui free `tasks` crate, unit tested on fixture projects
 
