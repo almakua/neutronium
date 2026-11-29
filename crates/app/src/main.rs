@@ -1,26 +1,33 @@
 mod keymap;
 mod reload;
 mod root;
+mod routing;
 mod session;
 mod settings;
 mod state;
 mod tests_panel;
+mod windows;
 
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
 };
 
 use futures::{StreamExt, channel::mpsc::unbounded};
 use gpui::{
-    App, Application, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds,
+    Action, App, Application, Bounds, Global, KeyBinding, TitlebarOptions, WindowBounds,
     WindowHandle, WindowOptions, actions, point, prelude::*, px, size,
 };
 use ipc::{Acquired, Mode, PathSpec, Request, Response};
 use root::Root;
+use routing::{Decision, WindowInfo};
 use state::State;
 use theme::{Config, Theme};
+use windows::WindowTarget;
 use workspace::{
     ActivateTab, CloseTab, FocusPaneDown, FocusPaneLeft, FocusPaneRight, FocusPaneUp, ItemFactory,
     NewFile, NextTab, PrevTab, SplitDown, SplitRight,
@@ -43,6 +50,13 @@ actions!(
         ShowHistory,
         FileHistory,
         NewWindow,
+        CloseWindow,
+        NextWindow,
+        PreviousWindow,
+        OpenRecent,
+        AddFolderToWorkspace,
+        RemoveFolderFromWorkspace,
+        SaveWorkspaceAs,
         NewTerminal,
         NewTerminalTab,
         OpenSettings,
@@ -59,6 +73,19 @@ actions!(
         ShowTests
     ]
 );
+
+// the Window menu entry for the window at an index, hidden from the palette
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = menu, no_json)]
+pub struct ActivateWindow(pub usize);
+
+// how new windows get their empty editor
+struct AppFactory(ItemFactory);
+
+impl Global for AppFactory {}
+
+// set once the app starts to quit, so closing windows is not taken for the user's choice
+static QUITTING: AtomicBool = AtomicBool::new(false);
 
 // a request from the socket and the channel its reply goes back through
 pub struct IpcMessage {
@@ -83,6 +110,7 @@ fn main() {
                 mode: Mode::Tab,
                 origin: None,
                 wait: false,
+                add: false,
             };
             match ipc::send(&socket, &request) {
                 Ok(reply) if reply.ok => return,
@@ -128,6 +156,7 @@ fn main() {
             mode: Mode::Tab,
             origin: None,
             wait: false,
+            add: false,
         };
         let _ = url_tx.unbounded_send(IpcMessage { request, reply });
     });
@@ -149,21 +178,39 @@ fn main() {
         keymap::snapshot_defaults(cx);
         reload::start(cx);
         let factory: ItemFactory = Rc::new(|_, cx| Box::new(editor::Editor::empty(cx)));
+        cx.set_global(AppFactory(factory.clone()));
 
         // a window without a root, the app stays alive while any window remains
         let new_window_factory = factory.clone();
         cx.on_action(move |_: &NewWindow, cx| {
-            open_window(cx, None, Vec::new(), new_window_factory.clone());
+            open_window(
+                cx,
+                WindowTarget::default(),
+                Vec::new(),
+                None,
+                new_window_factory.clone(),
+            );
+        });
+        cx.on_action(|_: &NextWindow, cx| windows::cycle(1, cx));
+        cx.on_action(|_: &PreviousWindow, cx| windows::cycle(-1, cx));
+        cx.on_action(|action: &ActivateWindow, cx| {
+            if let Some(window) = windows::root_windows(cx).get(action.0).copied() {
+                windows::activate(window, cx);
+            }
         });
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit();
+            } else {
+                windows::changed(cx);
             }
         })
         .detach();
         let quit_socket = socket.clone();
         cx.on_app_quit(move |cx| {
-            // windows are still alive here, so their sessions can be written
+            // windows are still alive here, so their sessions and places can be written
+            windows::save_windows(cx);
+            QUITTING.store(true, Ordering::Relaxed);
             for window in cx.windows() {
                 if let Some(window) = window.downcast::<Root>() {
                     window
@@ -175,31 +222,31 @@ fn main() {
             async {}
         })
         .detach();
-        cx.set_menus(vec![Menu {
-            name: "Neutronium".into(),
-            items: vec![
-                MenuItem::action("New Window", NewWindow),
-                MenuItem::action("Settings...", OpenSettings),
-                MenuItem::separator(),
-                MenuItem::action("Quit Neutronium", Quit),
-            ],
-        }]);
+        windows::refresh_menu(cx);
 
-        let (folder, files) = split_args(specs);
-        let had_args = folder.is_some() || !files.is_empty();
-        let folder = folder
-            .or_else(|| {
-                files
+        let (target, files) = split_args(specs);
+        let had_args = !target.is_empty() || !files.is_empty();
+        if had_args {
+            // the root of a lone file is the repository around it
+            let target = if target.roots.is_empty()
+                && let Some(root) = files
                     .first()
                     .and_then(|f| state::root_for_file(Path::new(&f.path)))
-            })
-            .or_else(|| {
-                // no arguments: come back to the last root if it still exists
-                state::current(cx)
-                    .last_root
-                    .filter(|root| !had_args && root.is_dir())
-            });
-        let first = open_window(cx, folder, files, factory.clone());
+            {
+                WindowTarget::folder(root)
+            } else {
+                target
+            };
+            open_window(cx, target, files, None, factory.clone());
+        } else if !restore_windows(cx, &factory) {
+            open_window(
+                cx,
+                WindowTarget::default(),
+                Vec::new(),
+                None,
+                factory.clone(),
+            );
+        }
         cx.spawn(async move |cx| {
             let mut rx = rx;
             while let Some(message) = rx.next().await {
@@ -207,23 +254,87 @@ fn main() {
             }
         })
         .detach();
-        let _ = first;
         cx.activate(true);
     });
 }
 
+// reopens the windows saved at the last quit, true when there was any
+fn restore_windows(cx: &mut App, factory: &ItemFactory) -> bool {
+    let saved = state::restorable(&state::current(cx).windows);
+    let mut opened = false;
+    for window in saved {
+        let target = match &window.workspace {
+            Some(file) if file.is_file() => match WindowTarget::from_workspace_file(file) {
+                Ok(target) => target,
+                Err(err) => {
+                    eprintln!("{err}");
+                    WindowTarget::folders(window.roots.clone())
+                }
+            },
+            _ => WindowTarget::folders(
+                window
+                    .roots
+                    .iter()
+                    .filter(|r| r.is_dir())
+                    .cloned()
+                    .collect(),
+            ),
+        };
+        open_window(cx, target, Vec::new(), Some(&window), factory.clone());
+        opened = true;
+    }
+    opened
+}
+
+// opens a folder or workspace file from a list: the window showing it, else a new one
+pub fn open_path_in_window(path: &Path, cx: &mut App) {
+    let Some(factory) = cx.try_global::<AppFactory>().map(|f| f.0.clone()) else {
+        return;
+    };
+    let paths = [path.to_path_buf()];
+    let infos = window_infos(None, cx);
+    match routing::decide(&infos.1, &paths, false) {
+        Decision::Window(ix) => windows::activate(infos.0[ix], cx),
+        Decision::New(target) => {
+            open_window(cx, target, Vec::new(), None, factory);
+        }
+        Decision::Error(err) => eprintln!("{err}"),
+    }
+}
+
 fn open_window(
     cx: &mut App,
-    folder: Option<PathBuf>,
+    target: WindowTarget,
     files: Vec<PathSpec>,
+    saved: Option<&state::SavedWindow>,
     factory: ItemFactory,
 ) -> WindowHandle<Root> {
-    let mut bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
-    // cascade so a new window does not hide the previous one
-    let offset = px(26.) * cx.windows().len() as f32;
-    bounds.origin += point(offset, offset);
+    let default = || {
+        let mut bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
+        // cascade so a new window does not hide the previous one
+        let offset = px(26.) * cx.windows().len() as f32;
+        bounds.origin += point(offset, offset);
+        bounds
+    };
+    let remembered = saved
+        .and_then(|w| w.bounds.map(|b| (b, w.fullscreen)))
+        .filter(|(b, _)| b.width >= 320. && b.height >= 240.);
+    let window_bounds = match remembered {
+        Some((b, fullscreen)) => {
+            let bounds = Bounds {
+                origin: point(px(b.x), px(b.y)),
+                size: size(px(b.width), px(b.height)),
+            };
+            if fullscreen {
+                WindowBounds::Fullscreen(bounds)
+            } else {
+                WindowBounds::Windowed(bounds)
+            }
+        }
+        None => WindowBounds::Windowed(default()),
+    };
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(window_bounds),
         titlebar: Some(TitlebarOptions {
             title: Some("Neutronium".into()),
             appears_transparent: true,
@@ -231,71 +342,80 @@ fn open_window(
         }),
         ..Default::default()
     };
-    cx.open_window(options, move |window, cx| {
-        cx.new(|cx| Root::new(folder, files, factory.clone(), window, cx))
-    })
-    .unwrap()
+    let handle = cx
+        .open_window(options, move |window, cx| {
+            cx.new(|cx| Root::new(target, files, factory.clone(), window, cx))
+        })
+        .unwrap();
+    cx.defer(windows::changed);
+    handle
 }
 
-// picks the window a request belongs to: the one holding the origin terminal, the one
-// showing the folder, else the active one. A folder nobody shows gets a new window
-fn route(message: IpcMessage, factory: &ItemFactory, cx: &mut App) {
-    let Request::Open { paths, origin, .. } = &message.request;
-    let origin: Option<u64> = origin.as_deref().and_then(|id| id.parse().ok());
-    let dir = paths
+// what the router needs to know about each window, with the handles in the same order
+fn window_infos(origin: Option<u64>, cx: &mut App) -> (Vec<WindowHandle<Root>>, Vec<WindowInfo>) {
+    let handles = windows::root_windows(cx);
+    let active = cx.active_window().map(|w| w.window_id());
+    let infos = handles
         .iter()
-        .map(|p| PathBuf::from(&p.path))
-        .find(|p| p.is_dir())
-        .map(|p| std::fs::canonicalize(&p).unwrap_or(p));
-    let windows: Vec<WindowHandle<Root>> = cx
-        .windows()
-        .into_iter()
-        .filter_map(|w| w.downcast::<Root>())
-        .collect();
-
-    let mut target = origin.and_then(|id| {
-        windows
-            .iter()
-            .find(|w| {
-                w.update(cx, |root, _, cx| root.has_origin(id, cx))
-                    .unwrap_or(false)
+        .map(|w| {
+            w.update(cx, |root, _, cx| WindowInfo {
+                roots: root.roots().to_vec(),
+                workspace_file: root.workspace_file().map(Path::to_path_buf),
+                has_origin: origin.is_some_and(|id| root.has_origin(id, cx)),
+                active: Some(w.window_id()) == active,
             })
-            .copied()
-    });
-    if target.is_none() {
-        target = match &dir {
-            Some(dir) => windows
-                .iter()
-                .find(|w| {
-                    w.update(cx, |root, _, _| root.folder() == Some(dir.as_path()))
-                        .unwrap_or(false)
-                })
-                .copied(),
-            None => cx
-                .active_window()
-                .and_then(|w| w.downcast::<Root>())
-                .or_else(|| windows.first().copied()),
-        };
-    }
-    let target = target.unwrap_or_else(|| open_window(cx, dir, Vec::new(), factory.clone()));
+            .unwrap_or_default()
+        })
+        .collect();
+    (handles, infos)
+}
+
+// hands a request to the window it belongs to, a new one when none does
+fn route(message: IpcMessage, factory: &ItemFactory, cx: &mut App) {
+    let Request::Open {
+        paths, origin, add, ..
+    } = &message.request;
+    let origin: Option<u64> = origin.as_deref().and_then(|id| id.parse().ok());
+    let add = *add;
+    let list: Vec<PathBuf> = paths.iter().map(|p| PathBuf::from(&p.path)).collect();
+    let (handles, infos) = window_infos(origin, cx);
+    let target = match routing::decide(&infos, &list, add) {
+        Decision::Window(ix) => handles[ix],
+        Decision::New(target) => open_window(cx, target, Vec::new(), None, factory.clone()),
+        Decision::Error(err) => {
+            let _ = message.reply.send(Response::error(err));
+            return;
+        }
+    };
     let handled = target.update(cx, |root, window, cx| root.handle_ipc(message, window, cx));
     if handled.is_err() {
         eprintln!("cannot reach the window for a request");
     }
 }
 
-// the first directory becomes the folder, the rest are files
-fn split_args(specs: Vec<PathSpec>) -> (Option<PathBuf>, Vec<PathSpec>) {
-    let mut folder = None;
+// a workspace file or the folders become the window, the rest are files
+fn split_args(specs: Vec<PathSpec>) -> (WindowTarget, Vec<PathSpec>) {
+    let mut folders = Vec::new();
+    let mut workspace = None;
     let mut files = Vec::new();
     for spec in specs {
-        if folder.is_none() && Path::new(&spec.path).is_dir() {
-            folder = Some(PathBuf::from(&spec.path));
+        let path = PathBuf::from(&spec.path);
+        if workspace.is_none() && roots::is_workspace_file(&path) && path.is_file() {
+            workspace = Some(path);
+        } else if path.is_dir() {
+            folders.push(path);
         } else {
             files.push(spec);
         }
     }
-    (folder, files)
+    let target = match workspace {
+        Some(file) => WindowTarget::from_workspace_file(&file).unwrap_or_else(|err| {
+            eprintln!("{err}");
+            WindowTarget::folders(folders)
+        }),
+        None => WindowTarget::folders(folders),
+    };
+    (target, files)
 }
 
 // `file:///a%20b/c.rs` as `/a b/c.rs`, other schemes are not files
@@ -344,6 +464,10 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-g", GoToLine, Some("Editor")),
         KeyBinding::new("cmd-alt-h", FileHistory, None),
         KeyBinding::new("cmd-n", NewWindow, None),
+        KeyBinding::new("cmd-shift-w", CloseWindow, None),
+        KeyBinding::new("cmd-`", NextWindow, None),
+        KeyBinding::new("cmd-shift-`", PreviousWindow, None),
+        KeyBinding::new("cmd-alt-shift-o", OpenRecent, None),
         KeyBinding::new("cmd-t", NewFile, None),
         KeyBinding::new("cmd-shift-r", RunTask, None),
         KeyBinding::new("cmd-alt-r", RerunTask, None),

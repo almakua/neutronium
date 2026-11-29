@@ -28,9 +28,11 @@ pub enum SavedItem {
         path: PathBuf,
         mode: String,
     },
-    // path relative to the repository for a file history
+    // path relative to the repository for a file history, `repo` is its workdir
     History {
         file: Option<String>,
+        #[serde(default)]
+        repo: Option<PathBuf>,
     },
 }
 

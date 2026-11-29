@@ -4,11 +4,38 @@ use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
 use theme::SidebarPosition;
 
+// a window as it was at quit: what it showed and where it was
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedWindow {
+    pub roots: Vec<PathBuf>,
+    // the `.neutronium-workspace` the window was opened from, its roots come from there
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<SavedBounds>,
+    #[serde(default)]
+    pub fullscreen: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedBounds {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 // small bits of UI state kept between launches
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
+    // read from files written before windows were saved, then moved into `windows`
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_root: Option<PathBuf>,
+    // the windows open at quit, back to front
+    pub windows: Vec<SavedWindow>,
+    // folders and workspace files opened lately, most recent first
+    pub recent_workspaces: Vec<PathBuf>,
     pub hide_ignored: bool,
     pub sidebar_width: f32,
     pub sidebar_visible: bool,
@@ -34,6 +61,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             last_root: None,
+            windows: Vec::new(),
+            recent_workspaces: Vec::new(),
             hide_ignored: false,
             sidebar_width: 260.,
             sidebar_visible: true,
@@ -67,6 +96,17 @@ impl State {
     pub fn parse(text: &str) -> Self {
         let mut state: Self = serde_json::from_str(text).unwrap_or_default();
         state.sidebar_width = state.sidebar_width.clamp(MIN_SIDEBAR, MAX_SIDEBAR);
+        // an old file only knew the root of the last window
+        if let Some(root) = state.last_root.take()
+            && state.windows.is_empty()
+        {
+            state.windows.push(SavedWindow {
+                roots: vec![root],
+                workspace: None,
+                bounds: None,
+                fullscreen: false,
+            });
+        }
         state
     }
 
@@ -89,6 +129,17 @@ pub fn update(cx: &mut App, change: impl FnOnce(&mut State)) {
     let state = cx.global_mut::<State>();
     change(state);
     state.save();
+}
+
+// the windows worth bringing back: the ones with a root or a workspace file whose folder is still there
+pub fn restorable(windows: &[SavedWindow]) -> Vec<SavedWindow> {
+    windows
+        .iter()
+        .filter(|w| {
+            w.workspace.as_ref().is_some_and(|f| f.is_file()) || w.roots.iter().any(|r| r.is_dir())
+        })
+        .cloned()
+        .collect()
 }
 
 // the saved choice wins over the config file
@@ -159,9 +210,55 @@ mod tests {
     }
 
     #[test]
+    fn an_old_last_root_becomes_a_window() {
+        let state = State::parse("{\"last_root\": \"/a/b\", \"hide_ignored\": true}");
+        assert_eq!(state.last_root, None);
+        assert!(state.hide_ignored);
+        assert_eq!(state.windows.len(), 1);
+        assert_eq!(state.windows[0].roots, [PathBuf::from("/a/b")]);
+        // saved windows win over a stale last root
+        let both =
+            State::parse("{\"last_root\": \"/old\", \"windows\": [{\"roots\": [\"/new\"]}]}");
+        assert_eq!(both.windows[0].roots, [PathBuf::from("/new")]);
+        // and the field does not come back when saving
+        assert!(!serde_json::to_string(&state).unwrap().contains("last_root"));
+    }
+
+    #[test]
+    fn only_windows_with_something_to_show_are_restored() {
+        let dir = std::env::temp_dir().join(format!("neu-restorable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let window = |roots: Vec<PathBuf>| SavedWindow {
+            roots,
+            workspace: None,
+            bounds: None,
+            fullscreen: false,
+        };
+        let list = [
+            window(vec![dir.clone()]),
+            window(Vec::new()),
+            window(vec!["/definitely/missing".into()]),
+        ];
+        assert_eq!(restorable(&list).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn roundtrip() {
         let state = State {
-            last_root: Some("/a/b".into()),
+            last_root: None,
+            windows: vec![SavedWindow {
+                roots: vec!["/a/b".into(), "/c".into()],
+                workspace: Some("/w/x.neutronium-workspace".into()),
+                bounds: Some(SavedBounds {
+                    x: 10.,
+                    y: 20.,
+                    width: 900.,
+                    height: 600.,
+                }),
+                fullscreen: true,
+            }],
+            recent_workspaces: vec!["/c".into()],
             hide_ignored: true,
             sidebar_width: 300.,
             sidebar_visible: false,

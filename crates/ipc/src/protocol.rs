@@ -51,7 +51,14 @@ pub enum Request {
         origin: Option<String>,
         // reply only once the opened editors are closed
         wait: bool,
+        // folders in the paths join the workspace of the window instead of opening one
+        #[serde(default, skip_serializing_if = "is_false")]
+        add: bool,
     },
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +110,7 @@ mod tests {
             mode: Mode::Split,
             origin: Some("3".into()),
             wait: false,
+            add: false,
         };
         let line = encode_line(&request);
         assert!(line.ends_with('\n'));
@@ -110,6 +118,25 @@ mod tests {
             line.trim(),
             r#"{"cmd":"open","paths":[{"path":"/a/b.rs","line":10}],"mode":"split","origin":"3","wait":false}"#
         );
+        assert_eq!(decode_line::<Request>(&line), Ok(request));
+    }
+
+    #[test]
+    fn add_is_optional_on_the_wire() {
+        let old = r#"{"cmd":"open","paths":[],"mode":"tab","origin":null,"wait":false}"#;
+        assert!(matches!(
+            decode_line::<Request>(old),
+            Ok(Request::Open { add: false, .. })
+        ));
+        let request = Request::Open {
+            paths: Vec::new(),
+            mode: Mode::Tab,
+            origin: None,
+            wait: false,
+            add: true,
+        };
+        let line = encode_line(&request);
+        assert!(line.contains(r#""add":true"#));
         assert_eq!(decode_line::<Request>(&line), Ok(request));
     }
 

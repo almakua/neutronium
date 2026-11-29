@@ -3,9 +3,8 @@
 use std::{ops::Range, path::PathBuf, time::Duration};
 
 use gpui::{
-    AnyElement, App, AppContext, ClipboardItem, Context, Entity, EventEmitter, Global,
-    IntoElement, Keystroke, ParentElement, Styled, Task, WeakEntity, Window,
-    div, px,
+    AnyElement, App, AppContext, ClipboardItem, Context, Entity, EventEmitter, Global, IntoElement,
+    Keystroke, ParentElement, Styled, Task, WeakEntity, Window, div, px,
 };
 use theme::{Config, Theme};
 use vim::{Host, HostCmd, InsertAction, MapMode, Scroll, Sel};
@@ -306,9 +305,9 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(outcome) = self.with_vim(window, cx, |vim, shared, host| {
-            vim.key(shared, host, key)
-        }) else {
+        let Some(outcome) =
+            self.with_vim(window, cx, |vim, shared, host| vim.key(shared, host, key))
+        else {
             return false;
         };
         self.after_vim(outcome.timeout, window, cx);
@@ -324,12 +323,7 @@ impl Editor {
         let Some(state) = &mut self.vim else { return };
         state.timer = None;
         if arm_timeout {
-            let ms = cx
-                .default_global::<SharedVim>()
-                .0
-                .opts
-                .timeout_ms
-                .max(1);
+            let ms = cx.default_global::<SharedVim>().0.opts.timeout_ms.max(1);
             let task = cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor()
                     .timer(Duration::from_millis(ms))
@@ -483,7 +477,10 @@ impl Editor {
         let top = ((-offset / self.line_height).max(0.).ceil() as usize).min(rows - 1);
         let count = ((height / self.line_height) as usize).max(1);
         let bottom = (top + count - 1).min(rows - 1);
-        (self.wrap.row_to_line(top).0, self.wrap.row_to_line(bottom).0)
+        (
+            self.wrap.row_to_line(top).0,
+            self.wrap.row_to_line(bottom).0,
+        )
     }
 }
 
@@ -692,8 +689,7 @@ impl Host for EditorHost<'_, '_> {
                     return false;
                 }
                 let saved = self.ed.selections.clone();
-                self.ed.selections =
-                    SelectionSet::single(Selection::new(range.start, range.end));
+                self.ed.selections = SelectionSet::single(Selection::new(range.start, range.end));
                 self.ed
                     .format_task(Duration::from_secs(10), true, self.cx)
                     .detach();

@@ -36,7 +36,11 @@ fn keystroke(key: vim::Key) -> Keystroke {
     let (key_name, key_char, mods) = match (key.code, key.ctrl) {
         (vim::Code::Char(c), false) => {
             if c == ' ' {
-                ("space".to_string(), Some(" ".to_string()), Modifiers::default())
+                (
+                    "space".to_string(),
+                    Some(" ".to_string()),
+                    Modifiers::default(),
+                )
             } else {
                 (
                     c.to_ascii_lowercase().to_string(),
@@ -197,7 +201,10 @@ fn jump_labels_move_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(labels.len(), 2);
     let target = labels[1].clone();
     type_keys(cx, &target.1);
-    assert_eq!(editor.read_with(cx, |e, _| e.selections.primary().head), target.0);
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.selections.primary().head),
+        target.0
+    );
     assert!(editor.read_with(cx, |e, _| e.vim_labels().is_empty()));
 }
 
@@ -230,7 +237,10 @@ fn leader_mappings_and_action_mappings(cx: &mut TestAppContext) {
         .insert("<leader>w".into(), "<action>editor::SelectAll".into());
     let (editor, cx) = setup("abc", c, cx);
     type_keys(cx, " w");
-    assert_eq!(editor.read_with(cx, |e, _| e.selections.primary().range()), 0..3);
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.selections.primary().range()),
+        0..3
+    );
 }
 
 #[gpui::test]
@@ -241,7 +251,8 @@ fn the_mapping_timeout_flushes_a_prefix(cx: &mut TestAppContext) {
     let (editor, cx) = setup("", c, cx);
     type_keys(cx, "ij");
     assert_eq!(text(&editor, cx), "");
-    cx.executor().advance_clock(std::time::Duration::from_millis(100));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(100));
     cx.run_until_parked();
     assert_eq!(text(&editor, cx), "j");
     assert_eq!(mode(&editor, cx), "INSERT");
@@ -251,7 +262,10 @@ fn the_mapping_timeout_flushes_a_prefix(cx: &mut TestAppContext) {
 fn cmd_shortcuts_keep_working_in_every_mode(cx: &mut TestAppContext) {
     let (editor, cx) = setup("abc def", config(true), cx);
     press(cx, "cmd-a");
-    assert_eq!(editor.read_with(cx, |e, _| e.selections.primary().range()), 0..7);
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.selections.primary().range()),
+        0..7
+    );
     type_keys(cx, "<esc>");
     // undo through the keymap undoes what vim did
     type_keys(cx, "0x");
@@ -261,7 +275,10 @@ fn cmd_shortcuts_keep_working_in_every_mode(cx: &mut TestAppContext) {
     // and in insert mode
     type_keys(cx, "i");
     press(cx, "cmd-a");
-    assert_eq!(editor.read_with(cx, |e, _| e.selections.primary().range()), 0..7);
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.selections.primary().range()),
+        0..7
+    );
 }
 
 #[gpui::test]
@@ -302,7 +319,8 @@ fn insert_sessions_and_commands_undo_as_one_step(cx: &mut TestAppContext) {
     assert_eq!(text(&editor, cx), "hello world bar");
     // a pause between typed words does not split the step either
     type_keys(cx, "ofirst");
-    cx.executor().advance_clock(std::time::Duration::from_secs(2));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
     type_keys(cx, " second<esc>");
     type_keys(cx, "u");
     assert_eq!(text(&editor, cx), "hello world bar");
@@ -412,5 +430,8 @@ fn ctrl_keys_unknown_to_vim_reach_the_app(cx: &mut TestAppContext) {
     assert_eq!(text(&editor, cx), "abc");
     // cmd-a is bound, it reaches the editor in normal mode
     press(cx, "cmd-a");
-    assert_eq!(editor.read_with(cx, |e, _| e.selections.primary().range()), 0..3);
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.selections.primary().range()),
+        0..3
+    );
 }

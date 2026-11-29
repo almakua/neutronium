@@ -29,15 +29,14 @@ mod vimtests;
 mod wrap;
 
 pub use actions::init;
-pub use actions::{ToggleVimMode, VimCheatSheet};
 pub use actions::{
     CloseFind, Find, FindNext, FindPrev, ToggleCaseSensitive, ToggleRegex, ToggleWholeWord,
 };
+pub use actions::{ToggleVimMode, VimCheatSheet};
 pub use buffer::{Buffer, BufferEvent};
 pub use editor::Editor;
 pub use find::{SearchOptions, build as build_search};
 pub use gitmarks::git_changed;
-pub use vimmode::{VimBus, VimRequest, vim_bus, vim_cheat_sheet};
 pub use highlight::highlight_lines;
 pub use input::{LineInput, LineInputEvent};
 pub use intel::{
@@ -46,7 +45,9 @@ pub use intel::{
     NextDiagnostic, PickerItem, PickerSource, PickerSpec, PrevDiagnostic, RenameSymbol,
     ServerState, ServerStatus, Severity, ShowDiagnostics, ShowHover, Target, TaskProblem,
     ToggleInlayHints, TriggerCompletion, WorkspaceSymbols, config_changed as lsp_config_changed,
-    init_store as init_lsp, popup_actions_namespace, severity_by_path, workspace_symbols,
+    init_store as init_lsp, popup_actions_namespace, relative_to, severity_by_path,
+    workspace_symbols,
 };
 pub use testrun::{Mark, RunBus, RunRequest, TestMarks, run_bus};
 pub use text::Text;
+pub use vimmode::{VimBus, VimRequest, vim_bus, vim_cheat_sheet};

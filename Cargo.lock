@@ -114,6 +114,7 @@ dependencies = [
  "gpui",
  "ipc",
  "notify",
+ "roots",
  "search_ui",
  "serde",
  "serde_json",
@@ -1520,6 +1521,7 @@ dependencies = [
  "gpui",
  "lsp",
  "regex",
+ "roots",
  "ropey",
  "serde_json",
  "streaming-iterator",
@@ -1769,6 +1771,7 @@ dependencies = [
  "gpui",
  "ignore",
  "notify",
+ "roots",
  "theme",
  "trash",
  "workspace",
@@ -3357,6 +3360,7 @@ dependencies = [
  "futures",
  "lsp-types",
  "nucleo-matcher",
+ "roots",
  "ropey",
  "serde",
  "serde_json",
@@ -4811,6 +4815,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "roots"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "ropey"
 version = "1.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5134,6 +5146,7 @@ dependencies = [
  "files",
  "futures",
  "gpui",
+ "roots",
  "search",
  "theme",
 ]

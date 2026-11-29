@@ -2,9 +2,7 @@ use std::ops::Range;
 
 use ropey::Rope;
 
-use crate::{
-    Code, Host, HostCmd, InsertAction, Key, Mode, Scroll, Sel, Shared, Vim, parse_keys,
-};
+use crate::{Code, Host, HostCmd, InsertAction, Key, Mode, Scroll, Sel, Shared, Vim, parse_keys};
 
 struct Tx {
     // (range in the old text, replaced text) per edit, to put the old text back
@@ -70,7 +68,12 @@ impl TestHost {
         inverse
     }
 
-    fn push(&mut self, batch: Vec<(Range<usize>, String)>, before: (Vec<Sel>, usize), after: (Vec<Sel>, usize)) {
+    fn push(
+        &mut self,
+        batch: Vec<(Range<usize>, String)>,
+        before: (Vec<Sel>, usize),
+        after: (Vec<Sel>, usize),
+    ) {
         self.redo.clear();
         if self.group > 0 && self.group_started {
             let top = self.undo.last_mut().expect("group started");
@@ -95,12 +98,16 @@ impl TestHost {
     // sorted selections without equal cursors, like the editor keeps them
     fn normalize(&mut self) {
         let primary = self.sels[self.primary.min(self.sels.len() - 1)];
-        self.sels.sort_by_key(|s| (s.anchor.min(s.head), s.anchor.max(s.head)));
+        self.sels
+            .sort_by_key(|s| (s.anchor.min(s.head), s.anchor.max(s.head)));
         self.sels.dedup();
         self.primary = self.sels.iter().position(|s| *s == primary).unwrap_or(0);
     }
 
-    fn replace_selections(&mut self, texts: impl Fn(&Sel) -> (Range<usize>, String, usize)) -> Vec<(Range<usize>, String)> {
+    fn replace_selections(
+        &mut self,
+        texts: impl Fn(&Sel) -> (Range<usize>, String, usize),
+    ) -> Vec<(Range<usize>, String)> {
         let before = (self.sels.clone(), self.primary);
         let mut edits = Vec::new();
         let mut carets = Vec::new();
@@ -158,7 +165,13 @@ impl Host for TestHost {
 
     fn insert_text(&mut self, text: &str, _pairs: bool) -> Vec<(Range<usize>, String)> {
         let n = text.chars().count();
-        self.replace_selections(|s| (s.anchor.min(s.head)..s.anchor.max(s.head), text.to_string(), n))
+        self.replace_selections(|s| {
+            (
+                s.anchor.min(s.head)..s.anchor.max(s.head),
+                text.to_string(),
+                n,
+            )
+        })
     }
 
     fn insert_action(&mut self, action: InsertAction) -> Vec<(Range<usize>, String)> {

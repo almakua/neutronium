@@ -154,7 +154,10 @@ impl Vim {
                 pos = doc.line_end(doc.line_of(pos));
             } else if visual {
                 let line = doc.line_of(pos.min(len)).min(doc.last_line());
-                let max = doc.line_end(line).saturating_sub(1).max(doc.line_start(line));
+                let max = doc
+                    .line_end(line)
+                    .saturating_sub(1)
+                    .max(doc.line_start(line));
                 pos = pos.min(max);
             }
             c.head = pos;
@@ -195,7 +198,9 @@ impl Vim {
         while s < chars.len() && chars[s].is_whitespace() {
             s += 1;
         }
-        let e = (s..chars.len()).find(|i| chars[*i].is_whitespace()).unwrap_or(chars.len());
+        let e = (s..chars.len())
+            .find(|i| chars[*i].is_whitespace())
+            .unwrap_or(chars.len());
         (s < e).then(|| escape_pattern(&chars[s..e].iter().collect::<String>()))
     }
 
@@ -604,7 +609,10 @@ impl Vim {
                 .filter(|l| doc.line_len(*l) < column(doc.line_len(*l)))
                 .map(|l| {
                     let len = doc.line_len(l);
-                    Eop::edit(doc.line_end(l)..doc.line_end(l), " ".repeat(column(len) - len))
+                    Eop::edit(
+                        doc.line_end(l)..doc.line_end(l),
+                        " ".repeat(column(len) - len),
+                    )
                 })
                 .collect();
             if !pads.is_empty() {

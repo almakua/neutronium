@@ -256,14 +256,23 @@ fn quote(doc: &Doc, pos: usize, q: char, around: bool, count: usize) -> Option<F
     found(start + s..start + e)
 }
 
-fn pair(doc: &Doc, pos: usize, open: char, close: char, around: bool, count: usize) -> Option<Found> {
+fn pair(
+    doc: &Doc,
+    pos: usize,
+    open: char,
+    close: char,
+    around: bool,
+    count: usize,
+) -> Option<Found> {
     let (s, e) = enclosing_pair(doc, pos, open, close, count)?;
     if around {
         return found(s..e + 1);
     }
     let mut start = s + 1;
     let mut end = e;
-    if doc.char_at(start) == Some('\n') || (doc.char_at(start) == Some('\r') && doc.char_at(start + 1) == Some('\n')) {
+    if doc.char_at(start) == Some('\n')
+        || (doc.char_at(start) == Some('\r') && doc.char_at(start + 1) == Some('\n'))
+    {
         start = doc.line_start(doc.line_of(start) + 1);
         // only blanks before the closer on its line: stop at the end of the line above
         let cl = doc.line_of(e);
@@ -423,8 +432,14 @@ mod tests {
 
     #[test]
     fn quotes() {
-        assert_eq!(sel("say \"hi there\" now", 6, '"', false).unwrap(), "hi there");
-        assert_eq!(sel("say \"hi there\" now", 6, '"', true).unwrap(), "\"hi there\" ");
+        assert_eq!(
+            sel("say \"hi there\" now", 6, '"', false).unwrap(),
+            "hi there"
+        );
+        assert_eq!(
+            sel("say \"hi there\" now", 6, '"', true).unwrap(),
+            "\"hi there\" "
+        );
         // before the first quote the next pair is used
         assert_eq!(sel("x = \"a\"", 0, '"', false).unwrap(), "a");
         assert_eq!(sel("\"a\\\"b\"", 2, '"', false).unwrap(), "a\\\"b");

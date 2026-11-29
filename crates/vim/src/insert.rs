@@ -234,7 +234,11 @@ impl Vim {
             let at_end = c.head >= doc.line_end(line);
             match key.code {
                 Code::Char(ch) if !key.ctrl => {
-                    let range = if at_end { c.head..c.head } else { c.head..c.head + 1 };
+                    let range = if at_end {
+                        c.head..c.head
+                    } else {
+                        c.head..c.head + 1
+                    };
                     if i == self.primary {
                         restored.push(if at_end { None } else { doc.char_at(c.head) });
                     }
@@ -325,5 +329,4 @@ impl Vim {
             s.block = true;
         }
     }
-
 }

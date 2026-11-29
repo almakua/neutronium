@@ -15,6 +15,7 @@ workspace.workspace = true
 terminal.workspace = true
 tasks.workspace = true
 ipc.workspace = true
+roots.workspace = true
 futures.workspace = true
 files.workspace = true
 git.workspace = true

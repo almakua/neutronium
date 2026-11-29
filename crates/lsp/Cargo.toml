@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+roots.workspace = true
 lsp-types = "0.97"
 serde.workspace = true
 serde_json.workspace = true

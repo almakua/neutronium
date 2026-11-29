@@ -20,7 +20,7 @@ pub use actions::{
     WorkspaceSymbols, popup_actions_namespace,
 };
 pub use diagnostics::{Diag, Severity};
-pub use nav::workspace_symbols;
+pub use nav::{relative_to, workspace_symbols};
 pub use store::{
     LspEvent, LspStore, PickerItem, PickerSource, PickerSpec, ServerState, ServerStatus, Target,
     TaskProblem, init_store, severity_by_path,

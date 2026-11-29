@@ -166,7 +166,11 @@ impl Vim {
             Code::End => line.cursor = line.text.chars().count(),
             Code::Up | Code::Down => {
                 let up = key.code == Code::Up;
-                self.history_step(sh, up, history_len(sh, &self.cmdline.as_ref().expect("open").purpose));
+                self.history_step(
+                    sh,
+                    up,
+                    history_len(sh, &self.cmdline.as_ref().expect("open").purpose),
+                );
             }
             Code::Tab => self.complete(h),
             Code::Char(c) if key.ctrl => match c {
@@ -234,7 +238,9 @@ impl Vim {
     }
 
     fn history_step(&mut self, sh: &Shared, up: bool, len: usize) {
-        let Some(line) = &mut self.cmdline else { return };
+        let Some(line) = &mut self.cmdline else {
+            return;
+        };
         let list = match line.purpose {
             Purpose::Ex => &sh.cmd_history,
             _ => &sh.search_history,
@@ -272,7 +278,9 @@ impl Vim {
     }
 
     fn submit(&mut self, sh: &mut Shared, h: &mut dyn Host) {
-        let Some(line) = self.cmdline.take() else { return };
+        let Some(line) = self.cmdline.take() else {
+            return;
+        };
         let text = line.text.clone();
         match line.purpose {
             Purpose::Ex => {
@@ -285,7 +293,10 @@ impl Vim {
             }
             Purpose::Search(forward) => {
                 let pattern = if text.is_empty() {
-                    sh.search.as_ref().map(|s| s.pattern.clone()).unwrap_or_default()
+                    sh.search
+                        .as_ref()
+                        .map(|s| s.pattern.clone())
+                        .unwrap_or_default()
                 } else {
                     text
                 };
@@ -348,7 +359,9 @@ impl Vim {
 
     fn complete(&mut self, h: &mut dyn Host) {
         let dir = h.working_dir();
-        let Some(line) = &mut self.cmdline else { return };
+        let Some(line) = &mut self.cmdline else {
+            return;
+        };
         if line.purpose != Purpose::Ex {
             return;
         }

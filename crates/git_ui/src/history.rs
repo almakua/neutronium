@@ -126,10 +126,10 @@ impl HistoryView {
         this
     }
 
-    pub fn key(file: Option<&str>) -> String {
+    pub fn key(workdir: &Path, file: Option<&str>) -> String {
         match file {
-            Some(file) => format!("history:{file}"),
-            None => "history".into(),
+            Some(file) => format!("history:{}:{file}", workdir.display()),
+            None => format!("history:{}", workdir.display()),
         }
     }
 
@@ -669,7 +669,7 @@ impl Item for HistoryView {
     }
 
     fn view_key(&self) -> Option<String> {
-        Some(Self::key(self.options.path.as_deref()))
+        Some(Self::key(&self.workdir, self.options.path.as_deref()))
     }
 
     fn working_dir(&self, _: &App) -> Option<PathBuf> {
@@ -679,6 +679,7 @@ impl Item for HistoryView {
     fn saved(&self, _: &App) -> Option<workspace::SavedItem> {
         Some(workspace::SavedItem::History {
             file: self.options.path.clone(),
+            repo: Some(self.workdir.clone()),
         })
     }
 }

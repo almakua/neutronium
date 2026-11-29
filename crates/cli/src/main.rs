@@ -9,10 +9,13 @@ use std::{
 
 use ipc::{Mode, PathSpec, Request};
 
-const USAGE: &str = "usage: neu [-s] [-w] <path[:line[:col]]|dir>...
+const USAGE: &str = "usage: neu [-s] [-w] <path[:line[:col]]|dir|file.neutronium-workspace>...
+       neu --add [dir]...
        neu --install
 
-  dir        set the folder shown in the sidebar (a new window outside a terminal)
+  dir        open (or focus) the window of that folder
+  workspace  open a workspace file in its window
+  --add      add the folders (the current one without arguments) to the workspace of this window
   -s         open in a split right of this terminal (default: a tab of the editor pane)
   -t         same as the default, kept for compatibility
   -w         wait until the opened editors are closed
@@ -21,6 +24,7 @@ const USAGE: &str = "usage: neu [-s] [-w] <path[:line[:col]]|dir>...
 struct Args {
     split: bool,
     wait: bool,
+    add: bool,
     install: bool,
     specs: Vec<String>,
 }
@@ -29,6 +33,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut parsed = Args {
         split: false,
         wait: false,
+        add: false,
         install: false,
         specs: Vec::new(),
     };
@@ -41,6 +46,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
             // the default already opens tabs
             "-t" | "--tab" => parsed.split = false,
             "-w" | "--wait" => parsed.wait = true,
+            "-a" | "--add" => parsed.add = true,
             "--install" => parsed.install = true,
             "-h" | "--help" => return Err(USAGE.to_string()),
             flag if flag.starts_with('-') && flag.len() > 1 => {
@@ -131,11 +137,15 @@ fn main() {
     }
 
     let cwd = env::current_dir().unwrap_or_default();
-    let paths: Vec<PathSpec> = args
+    let mut paths: Vec<PathSpec> = args
         .specs
         .iter()
         .map(|s| PathSpec::from_arg(s, &cwd))
         .collect();
+    // `neu --add` alone adds the folder it runs in
+    if args.add && paths.is_empty() {
+        paths.push(PathSpec::from_arg(".", &cwd));
+    }
     let origin = env::var("NEUTRONIUM_TERMINAL_ID")
         .ok()
         .filter(|id| !id.is_empty());
@@ -149,6 +159,7 @@ fn main() {
         mode,
         origin,
         wait: args.wait,
+        add: args.add,
     };
 
     let socket = ipc::socket_path();
@@ -194,6 +205,14 @@ mod tests {
         let args = parse(&["-s", "-w", "a.rs:3", "b.rs"]).unwrap();
         assert!(args.split && args.wait && !args.install);
         assert_eq!(args.specs, ["a.rs:3", "b.rs"]);
+    }
+
+    #[test]
+    fn add_flag() {
+        let args = parse(&["--add", "../lib"]).unwrap();
+        assert!(args.add);
+        assert_eq!(args.specs, ["../lib"]);
+        assert!(!parse(&["a.rs"]).unwrap().add);
     }
 
     #[test]

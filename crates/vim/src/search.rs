@@ -287,7 +287,11 @@ mod tests {
         };
         assert!(compile("foo", c).unwrap().is_match("FOO"));
         assert!(!compile("Foo", c).unwrap().is_match("foo"));
-        assert!(compile(r"foo\c", CaseOpts::default()).unwrap().is_match("FOO"));
+        assert!(
+            compile(r"foo\c", CaseOpts::default())
+                .unwrap()
+                .is_match("FOO")
+        );
         assert!(!compile(r"foo\C", c).unwrap().is_match("FOO"));
     }
 

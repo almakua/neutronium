@@ -30,7 +30,7 @@ restore_session = true           # see Sessions
 vim_mode = false                 # see Vim mode
 ```
 
-Window state (last root, sidebar width, visibility and side, hide ignored, recent files and commands) lives in `~/Library/Application Support/neutronium/state.json`.
+Window state (open windows with their folders and places, recent folders and workspace files, sidebar width, visibility and side, hide ignored, recent files and commands) lives in `~/Library/Application Support/neutronium/state.json`.
 
 ## Keys
 
@@ -38,13 +38,16 @@ Window state (last root, sidebar width, visibility and side, hide ignored, recen
 | --- | --- |
 | cmd+t | empty editor as a tab of the pane files go to |
 | cmd+n | new window without a root (open a folder in it with cmd+shift+o) |
+| cmd+shift+w | close the window (asks about unsaved files) |
+| cmd+\` / cmd+shift+\` | next / previous window |
+| cmd+alt+shift+o | open recent folders and workspace files |
 | cmd+w | close the tab (the last tab of a pane closes the pane) |
 | ctrl+tab, cmd+shift+] / [ | next / previous tab of the active pane |
 | cmd+1 to cmd+9 | select the tab by index in the active pane |
 | cmd+\\ / cmd+shift+\\ | split right / down with a new view of the active tab (a terminal gets a new terminal, a diff is duplicated) |
 | cmd+alt+arrows | focus the pane on the left, right, above or below |
 | cmd+o / cmd+s / cmd+q | open / save / quit |
-| cmd+shift+o | open a folder as the window root |
+| cmd+shift+o | open a folder or a `.neutronium-workspace` in this window |
 | cmd+b | toggle the sidebar |
 | cmd+alt+b | move the sidebar to the other side (also the button in its header) |
 | cmd+p | fuzzy file finder |
@@ -88,7 +91,7 @@ Drag a tab to reorder it, drop it on another tab bar to move it, or on a pane bo
 
 ## File manager
 
-Each window has one root folder, shown in the sidebar. `neutronium <dir>` and `neu <dir>` set it (inside an integrated terminal `neu <dir>` changes the root of that window, elsewhere it opens a new window, or focuses the one already showing the folder). With only a file argument the root is the enclosing git repository, else the file's folder, and with no arguments the last root comes back.
+Each window has a workspace of folders (see Windows and workspaces), shown in the sidebar. `neutronium <dir>` and `neu <dir>` open a window for the folder, or focus the one already showing it. With only a file argument the root is the enclosing git repository, else the file's folder, and with no arguments the windows of the last session come back.
 
 Folders are read when expanded and kept in sync by a file watcher, open editors reload when their file changes on disk (an edited buffer gets a dot in its tab instead, a deleted file strikes the title through). Only `.git` is hidden, gitignored entries are dimmed and can be hidden with the eye button. Git status colors names (modified, added or untracked, deleted, conflicted) and folders get a dot.
 
@@ -166,15 +169,34 @@ A binding replaces the default one with the same keys and context, an empty `act
 
 ## Sessions
 
-For every root folder the window layout is saved to `~/Library/Application Support/neutronium/sessions/<hash of the folder>.json` a second after changes and on quit: split tree with ratios, tabs of each pane (editor with cursor and scroll position, preview tab, terminal with its folder, diff and history views), the active pane and tab and the sidebar state. Opening the folder again restores it, terminals start a fresh shell, files that are gone are skipped, untitled buffers are not restored and the quit prompt still protects unsaved ones. `restore_session = false` turns it off.
+For every workspace (a folder, a set of folders or a workspace file, see Windows and workspaces) the window layout is saved to `~/Library/Application Support/neutronium/sessions/<hash of the folder>.json` a second after changes and on quit: split tree with ratios, tabs of each pane (editor with cursor and scroll position, preview tab, terminal with its folder, diff and history views), the active pane and tab and the sidebar state. Opening the folder again restores it, terminals start a fresh shell, files that are gone are skipped, untitled buffers are not restored and the quit prompt still protects unsaved ones. `restore_session = false` turns it off.
+
+## Windows and workspaces
+
+Every window holds a workspace of zero or more folders. Each folder is a top level node of the file tree (with its branch and git status), and with several folders every feature covers all of them: cmd+p and find in files (a chip per folder narrows the search), the git panel (a header per repository, the commit box and toolbar act on the active one, picked by the focused file or by clicking its header), tasks and tests (labelled with the folder name), terminals (they start in the folder of the focused file) and language servers (a server that announces `workspaceFolders` takes the folders as one process, others get one server per folder).
+
+Folders are added with "Add Folder to Workspace" (palette, File menu, the plus button of the tree, or by dropping a folder from Finder and choosing "Add to Workspace") and removed from the context menu of their row or with "Remove Folder from Workspace". Rows can be dragged to reorder. The root menu also toggles ignored files for that folder alone.
+
+`File > Save Workspace As...` writes a `name.neutronium-workspace`, from then on the window follows the file when folders change:
+
+```toml
+folders = [{ path = "app" }, { path = "/work/shared/lib" }]
+
+[settings]            # optional, applied over config.toml while this window is active
+font_size = 15.0
+```
+
+Relative paths are taken against the folder of the file. Open it with cmd+shift+o, `neutronium x.neutronium-workspace`, `neu x.neutronium-workspace` or a double click in Finder. The session of such a window is keyed by the file, other windows by their set of folders (one folder keeps the key of earlier versions).
+
+The Window menu lists the open windows by title (the workspace name, the folder, or `app + 2`). On quit the open windows (folders or workspace file, position, fullscreen) are saved in `state.json` and come back at the next launch without arguments, each with its session. Windows without folders are not restored, and opening with arguments restores nothing else. `neu <dir>` focuses the window showing that folder or opens a new one, `neu --add [dir]` adds folders (the current one by default) to the window of the terminal it runs in.
 
 ## Packaging
 
-`scripts/make-app.sh` builds the release binaries and assembles `dist/Neutronium.app` (`neutronium` and `neu` in `Contents/MacOS`, icon from `packaging/icon.svg`, `packaging/Info.plist` with text document types for "Open With"), signs it ad hoc and makes `dist/Neutronium.dmg` with the app and an Applications link. Move the app to `/Applications`, then `neu --install` inside the bundle links its `neu` into `/usr/local/bin` (or `~/.local/bin`). The release profile uses thin LTO and `panic = "abort"`.
+`scripts/make-app.sh` builds the release binaries and assembles `dist/Neutronium.app` (`neutronium` and `neu` in `Contents/MacOS`, icon from `packaging/icon.svg`, `packaging/Info.plist` with text, folder and workspace document types for "Open With"), signs it ad hoc and makes `dist/Neutronium.dmg` with the app and an Applications link. Move the app to `/Applications`, then `neu --install` inside the bundle links its `neu` into `/usr/local/bin` (or `~/.local/bin`). The release profile uses thin LTO and `panic = "abort"`.
 
 ## Language servers
 
-Servers are found on `PATH` (and in `~/.cargo/bin`, `~/go/bin`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`), nothing is downloaded. One server runs per language and workspace root, started when the first file of that language opens. Without a server the editor works as before and a dismissable notice names what was missing, once per language per session.
+Servers are found on `PATH` (and in `~/.cargo/bin`, `~/go/bin`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`), nothing is downloaded. One server runs per language and workspace root (a server that announces `workspaceFolders` is shared by the roots of a window), started when the first file of that language opens. Without a server the editor works as before and a dismissable notice names what was missing, once per language per session.
 
 | Language | Command tried |
 | --- | --- |
@@ -275,7 +297,8 @@ neu -s a.rs b.rs          # split to the right of this terminal, further files s
 neu -w COMMIT_EDITMSG     # wait until the editor is closed
 export EDITOR="neu -w"    # git commit and friends
 neu --install             # symlink to /usr/local/bin, or ~/.local/bin if not writable
-neu ~/projects/app        # set the root folder (see File manager)
+neu ~/projects/app        # focus the window of that folder, or open one
+neu --add ../lib          # add a folder to this window's workspace
 ```
 
 `-t` is kept as an alias of the default. Outside Neutronium `neu` opens files in the running instance, or starts `neutronium` when none answers. A path that does not exist opens an empty buffer that is created on save. Running `neutronium <paths>` while an instance is open forwards the paths to it.

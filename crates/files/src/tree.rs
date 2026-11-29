@@ -40,6 +40,8 @@ pub struct Row {
     pub ignored: bool,
     // expanded but still being read
     pub loading: bool,
+    // the top row of a workspace root, only shown when there are several
+    pub is_root: bool,
 }
 
 // lazy tree of a workspace root, a directory is read only once it is expanded
@@ -79,6 +81,10 @@ impl Tree {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn root_name(&self) -> &str {
+        &self.node.name
     }
 
     pub fn hide_ignored(&self) -> bool {
@@ -249,6 +255,9 @@ impl Tree {
 
     pub fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
+        if !self.node.expanded {
+            return rows;
+        }
         if let Some(children) = &self.node.children {
             self.flatten(children, &self.root, 0, &mut rows);
         }
@@ -270,6 +279,7 @@ impl Tree {
                 expanded: is_dir && node.expanded,
                 ignored: node.ignored,
                 loading: is_dir && node.expanded && node.children.is_none(),
+                is_root: false,
             });
             if is_dir
                 && node.expanded
@@ -442,6 +452,15 @@ mod tests {
         assert_eq!(names(&tree).len(), 6);
         assert!(!tree.is_loaded(Path::new("/r/src")));
         assert!(tree.is_loaded(Path::new("/r")));
+    }
+
+    #[test]
+    fn a_collapsed_root_has_no_rows() {
+        let mut tree = sample();
+        tree.set_expanded(Path::new("/r"), false);
+        assert!(tree.rows().is_empty());
+        tree.set_expanded(Path::new("/r"), true);
+        assert_eq!(tree.rows().len(), 6);
     }
 
     #[test]

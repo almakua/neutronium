@@ -37,6 +37,8 @@ pub enum TestsEvent {
 impl EventEmitter<TestsEvent> for TestsPanel {}
 
 enum Row {
+    // the name of a root, only when the window has several
+    Root(String),
     Group {
         file: Option<PathBuf>,
         passed: usize,
@@ -48,7 +50,7 @@ enum Row {
 
 // results of the last test runs grouped by file
 pub struct TestsPanel {
-    root: PathBuf,
+    roots: Vec<PathBuf>,
     entries: Vec<TestEntry>,
     only_failed: bool,
     running: bool,
@@ -80,9 +82,9 @@ pub fn failed_count(entries: &[TestEntry]) -> usize {
 }
 
 impl TestsPanel {
-    pub fn new(root: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(roots: Vec<PathBuf>, cx: &mut Context<Self>) -> Self {
         Self {
-            root,
+            roots,
             entries: Vec::new(),
             only_failed: false,
             running: false,
@@ -91,6 +93,12 @@ impl TestsPanel {
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
         }
+    }
+
+    pub fn set_roots(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.roots = roots;
+        self.rebuild();
+        cx.notify();
     }
 
     pub fn set_entries(&mut self, entries: Vec<TestEntry>, cx: &mut Context<Self>) {
@@ -116,8 +124,16 @@ impl TestsPanel {
                 order.push(entry.file.clone());
             }
         }
-        order.sort();
+        // files group under their root, in the order of the roots
+        let root_of = |file: &Option<PathBuf>| {
+            file.as_deref()
+                .and_then(|f| roots::index_for(&self.roots, f))
+                .unwrap_or(usize::MAX)
+        };
+        order.sort_by(|a, b| (root_of(a), a).cmp(&(root_of(b), b)));
+        let multi = self.roots.len() > 1;
         let mut rows = Vec::new();
+        let mut current_root = None;
         for file in order {
             let in_file: Vec<usize> = (0..self.entries.len())
                 .filter(|&ix| self.entries[ix].file == file)
@@ -135,6 +151,15 @@ impl TestsPanel {
                 .collect();
             if shown.is_empty() {
                 continue;
+            }
+            let root = root_of(&file);
+            if multi && current_root != Some(root) {
+                current_root = Some(root);
+                rows.push(Row::Root(
+                    self.roots
+                        .get(root)
+                        .map_or_else(|| "other".to_string(), |r| roots::folder_name(r)),
+                ));
             }
             rows.push(Row::Group {
                 file,
@@ -160,7 +185,8 @@ impl TestsPanel {
     }
 
     fn relative(&self, file: &Path) -> String {
-        file.strip_prefix(&self.root)
+        let root = roots::root_for(&self.roots, file);
+        file.strip_prefix(root.unwrap_or(Path::new("")))
             .unwrap_or(file)
             .display()
             .to_string()
@@ -220,6 +246,12 @@ impl TestsPanel {
             .px_2()
             .text_xs();
         match &self.rows[ix] {
+            Row::Root(name) => base
+                .bg(theme.hover)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.fg)
+                .child(name.to_uppercase())
+                .into_any_element(),
             Row::Group {
                 file,
                 passed,
@@ -462,7 +494,7 @@ mod tests {
 
     #[gpui::test]
     fn rows_group_by_file_and_the_filter_keeps_failures(cx: &mut gpui::TestAppContext) {
-        let panel = cx.new(|cx| TestsPanel::new("/r".into(), cx));
+        let panel = cx.new(|cx| TestsPanel::new(vec!["/r".into()], cx));
         panel.update(cx, |p, cx| {
             p.set_entries(
                 vec![
@@ -485,6 +517,27 @@ mod tests {
         assert_eq!(
             panel.read_with(cx, |p, _| p.summary()),
             "2 passed, 1 failed"
+        );
+    }
+
+    #[gpui::test]
+    fn several_roots_get_a_header_each(cx: &mut gpui::TestAppContext) {
+        let panel = cx.new(|cx| TestsPanel::new(vec!["/a".into(), "/b".into()], cx));
+        panel.update(cx, |p, cx| {
+            p.set_entries(
+                vec![
+                    entry("/b/x.rs", "one", Outcome::Passed),
+                    entry("/a/y.rs", "two", Outcome::Passed),
+                ],
+                cx,
+            )
+        });
+        // a: root, group, test; b: root, group, test
+        assert_eq!(panel.read_with(cx, |p, _| p.rows.len()), 6);
+        assert!(panel.read_with(cx, |p, _| matches!(&p.rows[0], Row::Root(n) if n == "a")));
+        assert_eq!(
+            panel.read_with(cx, |p, _| p.relative(Path::new("/b/x.rs"))),
+            "x.rs"
         );
     }
 }

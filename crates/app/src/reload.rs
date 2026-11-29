@@ -54,6 +54,45 @@ struct Watching(#[allow(dead_code)] RecommendedWatcher);
 
 impl Global for Watching {}
 
+// settings of the workspace file of the active window, applied over config.toml
+#[derive(Default)]
+struct Overrides(Option<toml::Table>);
+
+impl Global for Overrides {}
+
+// `base` with every key of `over` on top, tables merged key by key
+pub fn merge_tables(base: &mut toml::Table, over: &toml::Table) {
+    for (key, value) in over {
+        match (base.get_mut(key), value) {
+            (Some(toml::Value::Table(a)), toml::Value::Table(b)) => merge_tables(a, b),
+            _ => {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+// the config file text with the overrides of the active window applied
+fn with_overrides(text: Option<String>, cx: &App) -> Option<String> {
+    let over = cx.try_global::<Overrides>().and_then(|o| o.0.clone())?;
+    let mut table: toml::Table = text
+        .as_deref()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or_default();
+    merge_tables(&mut table, &over);
+    toml::to_string(&table).ok()
+}
+
+// the active window changed: its workspace settings (or none) apply over the config
+pub fn set_overrides(table: Option<toml::Table>, cx: &mut App) {
+    let current = cx.try_global::<Overrides>().and_then(|o| o.0.clone());
+    if current == table {
+        return;
+    }
+    cx.set_global(Overrides(table));
+    reload(cx);
+}
+
 pub fn hub(cx: &App) -> Option<Entity<Hub>> {
     cx.try_global::<HubHandle>().map(|h| h.0.clone())
 }
@@ -102,6 +141,7 @@ pub fn reload(cx: &mut App) {
     let mut problems: Vec<(Source, Vec<String>)> = Vec::new();
 
     let config_text = read(Config::path());
+    let config_text = with_overrides(config_text.clone(), cx).or(config_text);
     let parsed = match config_text.as_deref() {
         Some(text) => Config::parse_strict(text),
         None => Ok(Config::default()),
@@ -178,6 +218,26 @@ pub fn create_with(path: &Path, content: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     std::fs::write(path, content)
+}
+
+#[cfg(test)]
+mod override_tests {
+    use super::*;
+
+    #[test]
+    fn overrides_win_and_tables_merge() {
+        let mut base: toml::Table = "font_size = 13.0\ntheme = \"a\"\n[lsp.rust]\nenabled = true\n"
+            .parse()
+            .unwrap();
+        let over: toml::Table = "font_size = 16.0\n[lsp.rust]\nformat_on_save = false\n"
+            .parse()
+            .unwrap();
+        merge_tables(&mut base, &over);
+        assert_eq!(base["font_size"].as_float(), Some(16.0));
+        assert_eq!(base["theme"].as_str(), Some("a"));
+        assert_eq!(base["lsp"]["rust"]["enabled"].as_bool(), Some(true));
+        assert_eq!(base["lsp"]["rust"]["format_on_save"].as_bool(), Some(false));
+    }
 }
 
 // tests that point HOME somewhere else take this so they do not race each other

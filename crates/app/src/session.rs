@@ -102,7 +102,10 @@ mod tests {
                             path: "/a/b.rs".into(),
                             mode: "staged".into(),
                         },
-                        SavedItem::History { file: None },
+                        SavedItem::History {
+                            file: None,
+                            repo: Some("/a".into()),
+                        },
                     ],
                     active: 2,
                     preview: None,

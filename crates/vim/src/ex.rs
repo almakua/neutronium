@@ -4,7 +4,7 @@ use regex::Captures;
 
 use crate::{
     doc::Doc,
-    engine::{Confirm, Cur, Mode, SubCmd, Shared, Vim},
+    engine::{Confirm, Cur, Mode, Shared, SubCmd, Vim},
     host::{Host, HostCmd, Sel},
     key::{Code, Key, parse_keys},
     ops::{Caret, Eop, line_tgt},
@@ -14,9 +14,31 @@ use crate::{
 
 pub fn command_names() -> &'static [&'static str] {
     &[
-        "bnext", "bprevious", "copy", "delete", "edit", "global", "join", "mark", "move", "noh",
-        "normal", "qall", "quit", "redo", "set", "sort", "split", "substitute", "undo",
-        "vglobal", "vsplit", "wall", "wq", "write", "xit",
+        "bnext",
+        "bprevious",
+        "copy",
+        "delete",
+        "edit",
+        "global",
+        "join",
+        "mark",
+        "move",
+        "noh",
+        "normal",
+        "qall",
+        "quit",
+        "redo",
+        "set",
+        "sort",
+        "split",
+        "substitute",
+        "undo",
+        "vglobal",
+        "vsplit",
+        "wall",
+        "wq",
+        "write",
+        "xit",
     ]
 }
 
@@ -117,13 +139,7 @@ impl Vim {
     }
 
     // the range at the start of a command line: the lines (as they were typed) and the rest
-    fn parse_range<'a>(
-        &self,
-        sh: &Shared,
-        doc: &Doc,
-        text: &'a str,
-        cur: usize,
-    ) -> Ranged<'a> {
+    fn parse_range<'a>(&self, sh: &Shared, doc: &Doc, text: &'a str, cur: usize) -> Ranged<'a> {
         let t = text.trim_start();
         let last = doc.last_line() as Addr;
         if let Some(rest) = t.strip_prefix('%') {
@@ -157,7 +173,12 @@ impl Vim {
         Ok((range, rest))
     }
 
-    pub(crate) fn run_ex(&mut self, sh: &mut Shared, h: &mut dyn Host, text: &str) -> Result<(), String> {
+    pub(crate) fn run_ex(
+        &mut self,
+        sh: &mut Shared,
+        h: &mut dyn Host,
+        text: &str,
+    ) -> Result<(), String> {
         let text = text.trim_start_matches([' ', ':']);
         if text.trim().is_empty() {
             return Ok(());
@@ -300,9 +321,9 @@ impl Vim {
                 "wrap" => {
                     h.command(HostCmd::SetWrap(on));
                 }
-                "nu" | "number" | "rnu" | "relativenumber" | "list" | "et" | "expandtab"
-                | "ai" | "autoindent" | "is" | "incsearch" | "cul" | "cursorline" | "ru"
-                | "ruler" | "smd" | "showmode" | "wrapscan" | "ws" | "ts" | "sw" | "tabstop" => {}
+                "nu" | "number" | "rnu" | "relativenumber" | "list" | "et" | "expandtab" | "ai"
+                | "autoindent" | "is" | "incsearch" | "cul" | "cursorline" | "ru" | "ruler"
+                | "smd" | "showmode" | "wrapscan" | "ws" | "ts" | "sw" | "tabstop" => {}
                 other if other.contains('=') => {}
                 other => return Err(format!("Unknown option: {other}")),
             }
@@ -381,19 +402,26 @@ impl Vim {
             eops.push(Eop::edit(start..end, ""));
         }
         let moved_lines = l2 - l1 + 1;
-        let lastline_len = text.trim_end_matches('\n').rsplit('\n').next().map_or(0, |l| l.chars().count());
+        let lastline_len = text
+            .trim_end_matches('\n')
+            .rsplit('\n')
+            .next()
+            .map_or(0, |l| l.chars().count());
         let indent = text
             .trim_end_matches('\n')
             .rsplit('\n')
             .next()
-            .map_or(0, |l| l.chars().take_while(|c| *c == ' ' || *c == '\t').count());
+            .map_or(0, |l| {
+                l.chars().take_while(|c| *c == ' ' || *c == '\t').count()
+            });
         let _ = (moved_lines, lastline_len);
         let at_end = dest >= last as Addr;
         let (at, body, caret) = if at_end && !doc.ends_with_newline() {
             let trimmed = text.trim_end_matches('\n');
             let body = format!("\n{trimmed}");
             let n = body.chars().count();
-            let caret_off = n - trimmed.rsplit('\n').next().map_or(0, |l| l.chars().count()) + indent;
+            let caret_off =
+                n - trimmed.rsplit('\n').next().map_or(0, |l| l.chars().count()) + indent;
             (doc.len(), body, caret_off)
         } else {
             let at = if dest < 0 {
@@ -402,7 +430,11 @@ impl Vim {
                 doc.next_line_start(dest as usize)
             };
             let n = text.chars().count();
-            let last_len = text.trim_end_matches('\n').rsplit('\n').next().map_or(0, |l| l.chars().count());
+            let last_len = text
+                .trim_end_matches('\n')
+                .rsplit('\n')
+                .next()
+                .map_or(0, |l| l.chars().count());
             (at, text.clone(), n - 1 - last_len + indent)
         };
         let mut e = Eop::new(at..at, body, Caret::Rel(caret));
@@ -511,14 +543,19 @@ impl Vim {
         invert: bool,
     ) -> Result<(), String> {
         let mut chars = args.chars();
-        let delim = chars.next().ok_or("Regular expression missing from :global")?;
+        let delim = chars
+            .next()
+            .ok_or("Regular expression missing from :global")?;
         let body = &args[delim.len_utf8()..];
         let end = find_delim(body, delim).unwrap_or(body.len());
         let pattern = &body[..end];
         let command = body.get(end + delim.len_utf8()..).unwrap_or("").trim();
         let command = if command.is_empty() { "p" } else { command };
         let pattern = if pattern.is_empty() {
-            sh.search.as_ref().map(|s| s.pattern.clone()).unwrap_or_default()
+            sh.search
+                .as_ref()
+                .map(|s| s.pattern.clone())
+                .unwrap_or_default()
         } else {
             pattern.to_string()
         };
@@ -579,13 +616,20 @@ impl Vim {
         range: (usize, usize),
         args: &str,
     ) -> Result<(), String> {
-        let Some(delim) = args.chars().next().filter(|c| !c.is_alphanumeric() && !c.is_whitespace() && *c != '"' && *c != '|') else {
+        let Some(delim) = args
+            .chars()
+            .next()
+            .filter(|c| !c.is_alphanumeric() && !c.is_whitespace() && *c != '"' && *c != '|')
+        else {
             // `:s` with flags or nothing repeats the last one
             if sh.last_sub.is_none() {
                 return Err("No previous substitute".into());
             }
             let last = sh.last_sub.clone().expect("checked");
-            let flags: String = args.chars().filter(|c| c.is_alphabetic() || *c == '&').collect();
+            let flags: String = args
+                .chars()
+                .filter(|c| c.is_alphabetic() || *c == '&')
+                .collect();
             return self.do_substitute(sh, h, range, &last.pattern, &last.replacement, &flags);
         };
         let body = &args[delim.len_utf8()..];
@@ -595,7 +639,10 @@ impl Vim {
         let end2 = find_delim(after, delim).unwrap_or(after.len());
         let replacement = &after[..end2];
         let tail = after.get(end2 + delim.len_utf8()..).unwrap_or("").trim();
-        let flags: String = tail.chars().take_while(|c| c.is_alphabetic() || *c == '&').collect();
+        let flags: String = tail
+            .chars()
+            .take_while(|c| c.is_alphabetic() || *c == '&')
+            .collect();
         let count_text = tail[flags.len()..].trim();
         let mut range = range;
         if let Ok(n) = count_text.parse::<usize>() {
@@ -603,7 +650,10 @@ impl Vim {
             range = (range.1, (range.1 + n.max(1) - 1).min(doc.last_line()));
         }
         let pattern = if pattern.is_empty() {
-            sh.search.as_ref().map(|s| s.pattern.clone()).unwrap_or_default()
+            sh.search
+                .as_ref()
+                .map(|s| s.pattern.clone())
+                .unwrap_or_default()
         } else {
             pattern.to_string()
         };
@@ -705,10 +755,13 @@ impl Vim {
 
     pub(crate) fn confirm_step(&mut self, sh: &mut Shared, h: &mut dyn Host, key: Key) {
         let _ = sh;
-        let Some(mut c) = self.confirm.take() else { return };
+        let Some(mut c) = self.confirm.take() else {
+            return;
+        };
         let apply_one = |this: &mut Vim, h: &mut dyn Host, c: &mut Confirm| {
             let (range, text) = c.items[c.index].clone();
-            let shifted = (range.start as isize + c.delta) as usize..(range.end as isize + c.delta) as usize;
+            let shifted =
+                (range.start as isize + c.delta) as usize..(range.end as isize + c.delta) as usize;
             let len = text.chars().count();
             c.delta += len as isize - range.len() as isize;
             let doc = this.doc(h);
@@ -757,7 +810,6 @@ impl Vim {
             head: (range.end as isize + c.delta) as usize,
         })
     }
-
 }
 
 // position of the next unescaped delimiter

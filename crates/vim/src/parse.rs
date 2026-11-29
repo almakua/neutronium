@@ -162,7 +162,11 @@ impl P<'_> {
         while let Some(k) = self.keys.get(self.i) {
             match k.char() {
                 Some(c @ '0'..='9') if c != '0' || n.is_some() => {
-                    n = Some(n.unwrap_or(0).saturating_mul(10).saturating_add(c as usize - '0' as usize));
+                    n = Some(
+                        n.unwrap_or(0)
+                            .saturating_mul(10)
+                            .saturating_add(c as usize - '0' as usize),
+                    );
                     self.count_idx.push(self.i);
                     self.i += 1;
                 }
@@ -244,22 +248,24 @@ fn is_change(kind: &CmdKind) -> bool {
         CmdKind::Motion(_) => false,
         CmdKind::Op(Op::Yank, _) => false,
         CmdKind::Op(..) => true,
-        CmdKind::Act(a) => matches!(
-            a,
-            Act::Insert(_)
-                | Act::Replace
-                | Act::DeleteChar { .. }
-                | Act::Subst { .. }
-                | Act::ReplaceChar(_)
-                | Act::Paste { .. }
-                | Act::Join { .. }
-                | Act::ToggleCase
-                | Act::Incr(_)
-                | Act::RepeatSubst
-                | Act::SurroundDelete(_)
-                | Act::SurroundChange(..)
-                | Act::VisualSurround(_)
-        ) || matches!(a, Act::ToEnd(op) if *op != Op::Yank),
+        CmdKind::Act(a) => {
+            matches!(
+                a,
+                Act::Insert(_)
+                    | Act::Replace
+                    | Act::DeleteChar { .. }
+                    | Act::Subst { .. }
+                    | Act::ReplaceChar(_)
+                    | Act::Paste { .. }
+                    | Act::Join { .. }
+                    | Act::ToggleCase
+                    | Act::Incr(_)
+                    | Act::RepeatSubst
+                    | Act::SurroundDelete(_)
+                    | Act::SurroundChange(..)
+                    | Act::VisualSurround(_)
+            ) || matches!(a, Act::ToEnd(op) if *op != Op::Yank)
+        }
     }
 }
 
@@ -301,8 +307,14 @@ fn body(p: &mut P, visual: bool, ctx: &ParseCtx) -> R<Body> {
     match k.code {
         Code::Char(c) => char_cmd(c, k, p, visual, ctx),
         Code::Esc => act(Act::Exit),
-        Code::Enter | Code::Backspace | Code::Up | Code::Down | Code::Left | Code::Right
-        | Code::Home | Code::End => Ok(motion_body(motion(k, p, ctx)?)),
+        Code::Enter
+        | Code::Backspace
+        | Code::Up
+        | Code::Down
+        | Code::Left
+        | Code::Right
+        | Code::Home
+        | Code::End => Ok(motion_body(motion(k, p, ctx)?)),
         Code::Tab => act(Act::JumpForward),
         Code::PageUp => act(Act::ScrollPage(-1)),
         Code::PageDown => act(Act::ScrollPage(1)),
@@ -578,7 +590,11 @@ fn operator(op: Op, c: char, p: &mut P, ctx: &ParseCtx) -> R<Body> {
     }
     if same('i') || same('a') {
         let obj = object::from_key(p.char()?).ok_or(Fail::Invalid)?;
-        return Ok((CmdKind::Op(op, Target::Object(obj, same('a'))), inner, false));
+        return Ok((
+            CmdKind::Op(op, Target::Object(obj, same('a'))),
+            inner,
+            false,
+        ));
     }
     let (m, search) = if same('g') {
         let c2 = p.char()?;
@@ -803,7 +819,10 @@ mod tests {
     #[test]
     fn surround_commands() {
         assert_eq!(cmd("ds\"").kind, CmdKind::Act(Act::SurroundDelete('"')));
-        assert_eq!(cmd("cs\"'").kind, CmdKind::Act(Act::SurroundChange('"', '\'')));
+        assert_eq!(
+            cmd("cs\"'").kind,
+            CmdKind::Act(Act::SurroundChange('"', '\''))
+        );
         assert_eq!(
             cmd("ysiw)").kind,
             CmdKind::Op(
@@ -811,7 +830,10 @@ mod tests {
                 Target::Object(Object::Word(false), false)
             )
         );
-        assert_eq!(cmd("yss(").kind, CmdKind::Op(Op::Surround('('), Target::Lines));
+        assert_eq!(
+            cmd("yss(").kind,
+            CmdKind::Op(Op::Surround('('), Target::Lines)
+        );
     }
 
     #[test]

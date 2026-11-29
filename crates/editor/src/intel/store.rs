@@ -135,6 +135,10 @@ struct Server {
     command: Vec<String>,
     over: Option<Override>,
     root: PathBuf,
+    // the roots this server works on, several when it accepts workspace folders
+    folders: Vec<PathBuf>,
+    // it announced support for `workspace/didChangeWorkspaceFolders`
+    shared: bool,
     _events: Option<Task<()>>,
     _restart: Option<Task<()>>,
 }
@@ -161,7 +165,8 @@ pub struct ServerHandle {
 }
 
 pub struct LspStore {
-    window_root: Option<PathBuf>,
+    // the roots of every window, by the entity of the window's root view
+    window_roots: HashMap<EntityId, Vec<PathBuf>>,
     servers: HashMap<ServerKey, Server>,
     docs: HashMap<EntityId, Doc>,
     raw_diags: HashMap<PathBuf, HashMap<ServerKey, Vec<Diagnostic>>>,
@@ -300,7 +305,7 @@ fn client_capabilities() -> Value {
 impl LspStore {
     fn new() -> Self {
         Self {
-            window_root: None,
+            window_roots: HashMap::new(),
             servers: HashMap::new(),
             docs: HashMap::new(),
             raw_diags: HashMap::new(),
@@ -315,12 +320,65 @@ impl LspStore {
         cx.try_global::<GlobalStore>().map(|g| g.0.clone())
     }
 
-    // folders other than the root keep their servers only while files of them are open
-    pub fn set_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        self.window_root = Some(root);
+    // every root of every window
+    fn all_roots(&self) -> Vec<PathBuf> {
+        let mut all = Vec::new();
+        for roots in self.window_roots.values() {
+            for root in roots {
+                if !all.contains(root) {
+                    all.push(root.clone());
+                }
+            }
+        }
+        all
+    }
+
+    // a window's roots changed. A server loses the roots that left every window: it hears
+    // about it when it takes folders, and goes away when it has none and no file open
+    pub fn set_roots(&mut self, owner: EntityId, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let before = self.window_roots.remove(&owner).unwrap_or_default();
+        if !roots.is_empty() {
+            self.window_roots.insert(owner, roots);
+        }
+        let all = self.all_roots();
+        let removed: Vec<PathBuf> = before.into_iter().filter(|r| !all.contains(r)).collect();
+        for server in self.servers.values_mut() {
+            let gone: Vec<PathBuf> = server
+                .folders
+                .iter()
+                .filter(|f| removed.contains(f))
+                .cloned()
+                .collect();
+            if gone.is_empty() {
+                continue;
+            }
+            server.folders.retain(|f| !removed.contains(f));
+            if server.shared
+                && let (Some(client), ServerState::Ready) = (&server.client, server.state)
+            {
+                client.notify_raw(
+                    "workspace/didChangeWorkspaceFolders",
+                    json!({"event": {"added": [], "removed": folder_list(&gone)}}),
+                );
+            }
+        }
         let used: HashSet<ServerKey> = self.docs.values().map(|d| d.key.clone()).collect();
-        self.servers.retain(|key, _| used.contains(key));
+        self.servers.retain(|key, server| {
+            used.contains(key) || !server.folders.is_empty() || !removed.contains(&server.root)
+        });
         cx.emit(LspEvent::StatusChanged);
+    }
+
+    // the folders served by the server of a language, for tests and the status
+    pub fn server_folders(&self, language: &str) -> Vec<Vec<PathBuf>> {
+        let mut out: Vec<Vec<PathBuf>> = self
+            .servers
+            .iter()
+            .filter(|(key, _)| key.0 == language)
+            .map(|(_, s)| s.folders.clone())
+            .collect();
+        out.sort();
+        out
     }
 
     // a reloaded config: running servers get changed `settings`, the rest applies on next start
@@ -448,7 +506,7 @@ impl LspStore {
 
     // a path relative to the window root, for lists
     pub fn relative(&self, path: &Path) -> String {
-        super::nav::relative_to(self.window_root.as_deref(), path)
+        super::nav::relative_to(&self.all_roots(), path)
     }
 
     // the server's own diagnostics that touch a range, to send along with code action requests
@@ -553,7 +611,7 @@ impl LspStore {
         let Some(lang) = registry::lang_for_path(&path) else {
             return;
         };
-        let root = registry::find_root(&path, self.window_root.as_deref(), lang.key);
+        let root = registry::find_root(&path, &self.all_roots(), lang.key);
         // without a server the file is still followed, for the problems of tasks
         let key = self
             .ensure_server(lang, root, cx)
@@ -703,6 +761,32 @@ impl LspStore {
         if self.servers.contains_key(&key) {
             return Some(key);
         }
+        // a server that already serves this root, or can take it as one more folder
+        let serving = self
+            .servers
+            .iter()
+            .find(|(k, s)| k.0 == lang.key && s.folders.contains(&root))
+            .map(|(k, _)| k.clone());
+        if serving.is_some() {
+            return serving;
+        }
+        let sharing = self
+            .servers
+            .iter()
+            .find(|(k, s)| k.0 == lang.key && s.shared && s.state == ServerState::Ready)
+            .map(|(k, _)| k.clone());
+        if let Some(shared_key) = sharing
+            && let Some(server) = self.servers.get_mut(&shared_key)
+        {
+            server.folders.push(root.clone());
+            if let Some(client) = &server.client {
+                client.notify_raw(
+                    "workspace/didChangeWorkspaceFolders",
+                    json!({"event": {"added": folder_list(&[root]), "removed": []}}),
+                );
+            }
+            return Some(shared_key);
+        }
         let over = override_for(lang.key, cx);
         if !registry::enabled(over.as_ref()) {
             return None;
@@ -744,6 +828,8 @@ impl LspStore {
                 watched_files: false,
                 command,
                 over,
+                folders: vec![root.clone()],
+                shared: false,
                 root,
                 _events: None,
                 _restart: None,
@@ -779,7 +865,7 @@ impl LspStore {
         let params: InitializeParams = serde_json::from_value(json!({
             "processId": std::process::id(),
             "rootUri": lsp::uri::from_path(&root),
-            "workspaceFolders": [{"uri": lsp::uri::from_path(&root), "name": root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()}],
+            "workspaceFolders": folder_list(&server.folders),
             "capabilities": client_capabilities(),
             "initializationOptions": server.over.as_ref().and_then(|o| o.initialization_options.clone()),
             "clientInfo": {"name": "neutronium", "version": env!("CARGO_PKG_VERSION")},
@@ -844,6 +930,12 @@ impl LspStore {
             }
         };
         let caps = result.capabilities;
+        server.shared = caps
+            .workspace
+            .as_ref()
+            .and_then(|w| w.workspace_folders.as_ref())
+            .and_then(|f| f.supported)
+            == Some(true);
         server.enc = Encoding::from_kind(caps.position_encoding.as_ref());
         let (kind, save_text) = match &caps.text_document_sync {
             Some(types::TextDocumentSyncCapability::Kind(k)) => (Some(*k), false),
@@ -1093,11 +1185,7 @@ impl LspStore {
                 client.respond(id, Value::Null);
             }
             "workspace/workspaceFolders" => {
-                let root = server.root.clone();
-                client.respond(
-                    id,
-                    json!([{"uri": lsp::uri::from_path(&root), "name": root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()}]),
-                );
+                client.respond(id, folder_list(&server.folders));
             }
             "workspace/applyEdit" => {
                 let enc = server.enc;
@@ -1269,15 +1357,30 @@ pub struct ApplySummary {
     pub errors: usize,
 }
 
+// workspace folders as the protocol writes them
+fn folder_list(folders: &[PathBuf]) -> Value {
+    Value::Array(
+        folders
+            .iter()
+            .map(|f| {
+                json!({
+                    "uri": lsp::uri::from_path(f),
+                    "name": f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                })
+            })
+            .collect(),
+    )
+}
+
 // worst severity per path with the directories above it, for tinting trees and tabs
-pub fn severity_by_path(store: &LspStore, root: Option<&Path>) -> HashMap<PathBuf, Severity> {
+pub fn severity_by_path(store: &LspStore, roots: &[PathBuf]) -> HashMap<PathBuf, Severity> {
     let mut out: HashMap<PathBuf, Severity> = HashMap::new();
     for (path, severity) in store.severities() {
         let mut next = Some(path.as_path());
         while let Some(p) = next {
             let entry = out.entry(p.to_path_buf()).or_insert(severity);
             *entry = (*entry).min(severity);
-            if root.is_some_and(|r| p == r) {
+            if roots.iter().any(|r| p == r) {
                 break;
             }
             next = p.parent();
@@ -1403,5 +1506,107 @@ mod tests {
             "{notices:?}"
         );
         assert!(notices.last().unwrap().contains("not restarted"));
+    }
+
+    // a server that accepts workspace folders serves every root of the window as one process
+    #[gpui::test]
+    fn one_server_takes_several_roots_as_workspace_folders(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = std::env::temp_dir().join(format!("neu-lsp-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let (a, b) = (roots::canonical(&a), roots::canonical(&b));
+        let log = dir.join("log.txt");
+        // answers initialize with folder support and logs every notification it gets
+        let script = dir.join("server.py");
+        std::fs::write(
+            &script,
+            r#"
+import sys, json
+log = open(sys.argv[1], "a")
+def read():
+    length = 0
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            sys.exit(0)
+        if line.strip() == b"":
+            break
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.split(b":")[1])
+    return json.loads(sys.stdin.buffer.read(length))
+def send(message):
+    body = json.dumps(message).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    sys.stdout.buffer.flush()
+while True:
+    message = read()
+    method = message.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"capabilities": {"textDocumentSync": 1, "workspace": {"workspaceFolders": {"supported": True, "changeNotifications": True}}}}})
+    elif method == "shutdown":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": None})
+    elif method == "workspace/didChangeWorkspaceFolders":
+        event = message["params"]["event"]
+        log.write("added %d removed %d\n" % (len(event["added"]), len(event["removed"])))
+        log.flush()
+    elif method == "exit":
+        sys.exit(0)
+"#,
+        )
+        .unwrap();
+        let command = ["python3", script.to_str().unwrap(), log.to_str().unwrap()];
+        let (store, _notices) = setup(cx, &command);
+        let owner = cx.update(|cx| cx.new(|_| ()).entity_id());
+        store.update(cx, |s, cx| {
+            s.set_roots(owner, vec![a.clone(), b.clone()], cx)
+        });
+        let open_in = |cx: &mut TestAppContext, root: &Path| {
+            let path = root.join("m.rs");
+            std::fs::write(&path, "fn main() {}\n").unwrap();
+            cx.update(|cx| {
+                let buffer = Buffer::open(&path, cx).unwrap();
+                store.update(cx, |s, cx| s.attach(&buffer, cx));
+                buffer
+            })
+        };
+        let _first = open_in(cx, &a);
+        let ready = |cx: &mut TestAppContext| {
+            store.read_with(cx, |s, _| {
+                s.status().first().map(|s| s.state) == Some(ServerState::Ready)
+            })
+        };
+        for _ in 0..200 {
+            if ready(cx) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+        assert!(ready(cx), "the fake server never got ready");
+        let _second = open_in(cx, &b);
+        // one server, both folders
+        assert_eq!(
+            store.read_with(cx, |s, _| s.server_folders("rust")),
+            vec![vec![a.clone(), b.clone()]]
+        );
+        // leaving a root tells the server and keeps the other
+        store.update(cx, |s, cx| s.set_roots(owner, vec![a.clone()], cx));
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(50));
+            cx.run_until_parked();
+            if std::fs::read_to_string(&log).is_ok_and(|t| t.lines().count() == 2) {
+                break;
+            }
+        }
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        assert_eq!(text, "added 1 removed 0\nadded 0 removed 1\n");
+        assert_eq!(
+            store.read_with(cx, |s, _| s.server_folders("rust")),
+            vec![vec![a.clone()]]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -320,7 +320,13 @@ impl Vim {
         let mut keys = self.pending.clone();
         keys.push(Key::ch('l'));
         matches!(
-            parse(&keys, false, &ParseCtx { label_matches: &|_, _| vec![] }),
+            parse(
+                &keys,
+                false,
+                &ParseCtx {
+                    label_matches: &|_, _| vec![]
+                }
+            ),
             Parsed::Done(Cmd {
                 kind: CmdKind::Op(..),
                 ..
@@ -367,7 +373,11 @@ impl Vim {
             *a = map(*a).unwrap_or(*a);
             *b = map(*b).unwrap_or(*b);
         }
-        self.tracked = self.tracked.iter().map(|o| map(*o).unwrap_or(usize::MAX)).collect();
+        self.tracked = self
+            .tracked
+            .iter()
+            .map(|o| map(*o).unwrap_or(usize::MAX))
+            .collect();
         self.norm_tracked = self
             .norm_tracked
             .iter()
@@ -539,7 +549,10 @@ impl Vim {
             }
             Mode::Insert | Mode::Replace => self.sel_dirty.then(|| {
                 (
-                    self.cur.iter().map(|c| Sel::cursor(c.head.min(doc.len()))).collect(),
+                    self.cur
+                        .iter()
+                        .map(|c| Sel::cursor(c.head.min(doc.len())))
+                        .collect(),
                     self.primary.min(self.cur.len() - 1),
                 )
             }),
@@ -580,7 +593,10 @@ impl Vim {
             let found = self.label_matches(&doc, vp, a, b);
             if found.len() > 1 {
                 let names = crate::labels::assign(found.len());
-                let typed: String = self.pending[at + 4..].iter().filter_map(Key::char).collect();
+                let typed: String = self.pending[at + 4..]
+                    .iter()
+                    .filter_map(Key::char)
+                    .collect();
                 shown = found
                     .into_iter()
                     .zip(names)
@@ -713,7 +729,13 @@ impl Vim {
         }
     }
 
-    fn resolve(&mut self, sh: &mut Shared, h: &mut dyn Host, timed_out: bool, depth: usize) -> Outcome {
+    fn resolve(
+        &mut self,
+        sh: &mut Shared,
+        h: &mut dyn Host,
+        timed_out: bool,
+        depth: usize,
+    ) -> Outcome {
         let mut handled = false;
         let mut waiting = false;
         let flushing = timed_out;
@@ -753,7 +775,14 @@ impl Vim {
         }
     }
 
-    fn run_map(&mut self, sh: &mut Shared, h: &mut dyn Host, rhs: &[Step], noremap: bool, depth: usize) {
+    fn run_map(
+        &mut self,
+        sh: &mut Shared,
+        h: &mut dyn Host,
+        rhs: &[Step],
+        noremap: bool,
+        depth: usize,
+    ) {
         self.synth += 1;
         for step in rhs {
             match step {
@@ -780,7 +809,13 @@ impl Vim {
     }
 
     // one key to the active mode, `synthetic` keys must be applied here rather than by the editor
-    pub(crate) fn plain(&mut self, sh: &mut Shared, h: &mut dyn Host, key: Key, synthetic: bool) -> bool {
+    pub(crate) fn plain(
+        &mut self,
+        sh: &mut Shared,
+        h: &mut dyn Host,
+        key: Key,
+        synthetic: bool,
+    ) -> bool {
         let synthetic = synthetic || self.synth > 0;
         if self.cmdline.is_some() {
             return self.cmdline_key(sh, h, key);
@@ -884,8 +919,7 @@ impl Vim {
 
     pub(crate) fn run_macro(&mut self, sh: &mut Shared, h: &mut dyn Host, reg: char, count: usize) {
         let text = if reg == ':' {
-            format!(":{}\r", sh.regs.last_command)
-                .replace('\r', "<cr>")
+            format!(":{}\r", sh.regs.last_command).replace('\r', "<cr>")
         } else {
             match self.read_register(sh, h, Some(reg)) {
                 Some(r) => r.text,

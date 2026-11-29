@@ -485,7 +485,9 @@ impl Editor {
                 let in_row = col >= seg.start && (col < seg.end || last_row_of_line);
                 if focused && in_row {
                     let x = x_of(col);
-                    let cell = chars.get(col).map_or(char_w, |c| char_w * char_width(*c) as f32);
+                    let cell = chars
+                        .get(col)
+                        .map_or(char_w, |c| char_w * char_width(*c) as f32);
                     layers.push(match shape {
                         CaretShape::Beam => rect(x, px(2.), lh, theme.cursor),
                         CaretShape::Block => caret_rect(

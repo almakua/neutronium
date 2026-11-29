@@ -37,12 +37,20 @@ pub(super) struct PendingTest {
     all: bool,
 }
 
+// a task and the root it was found in
+#[derive(Clone)]
+pub(super) struct RootTask {
+    root: PathBuf,
+    task: tasks::Task,
+}
+
 #[derive(Default)]
 pub(super) struct RunnerState {
-    tasks: Vec<tasks::Task>,
-    error: Option<String>,
+    tasks: Vec<RootTask>,
+    // why the task files of each root could not be read
+    errors: HashMap<PathBuf, String>,
     detecting: Option<gpui::Task<()>>,
-    last_task: Option<tasks::Task>,
+    last_task: Option<RootTask>,
     last_test: Option<PendingTest>,
     pending: HashMap<String, PendingTest>,
     entries: Vec<TestEntry>,
@@ -138,7 +146,7 @@ fn root_lang(root: &Path) -> Option<Lang> {
 }
 
 // a picker action that runs on the window once the picker is gone
-fn later(
+pub(super) fn later(
     window: &Window,
     this: WeakEntity<Root>,
     run: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
@@ -169,20 +177,45 @@ impl Root {
         cx.notify();
     }
 
-    // detection and the tests panel of a new root
-    pub(super) fn setup_runner(
-        &mut self,
-        folder: &Path,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let panel = cx.new(|cx| TestsPanel::new(folder.to_path_buf(), cx));
-        self.runner.panel_subscription =
-            Some(cx.subscribe_in(&panel, window, Self::on_tests_event));
-        self.runner.panel = Some(panel);
-        self.runner.entries.clear();
+    // detection and the tests panel of the roots, results of roots that left are dropped
+    pub(super) fn setup_runner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let roots = self.roots.clone();
+        match &self.runner.panel {
+            Some(panel) => panel.update(cx, |p, cx| p.set_roots(roots.clone(), cx)),
+            None => {
+                let panel = cx.new(|cx| TestsPanel::new(roots.clone(), cx));
+                self.runner.panel_subscription =
+                    Some(cx.subscribe_in(&panel, window, Self::on_tests_event));
+                self.runner.panel = Some(panel);
+            }
+        }
+        self.runner.entries.retain(|e| {
+            e.file
+                .as_ref()
+                .is_some_and(|f| roots::root_for(&roots, f).is_some())
+        });
+        if let Some(panel) = &self.runner.panel {
+            let entries = self.runner.entries.clone();
+            panel.update(cx, |p, cx| p.set_entries(entries, cx));
+        }
         self.publish_marks(cx);
         self.refresh_tasks(cx);
+    }
+
+    // the name a task goes by in tabs and lists: the root is added when there are several
+    fn task_name(&self, root: &Path, task: &tasks::Task) -> String {
+        if self.roots.len() > 1 {
+            format!("{} ({})", task.label, roots::folder_name(root))
+        } else {
+            task.label.clone()
+        }
+    }
+
+    // the root a path belongs to, the first one for files outside every root
+    fn root_of(&self, path: &Path) -> Option<PathBuf> {
+        roots::root_for(&self.roots, path)
+            .map(Path::to_path_buf)
+            .or_else(|| self.roots.first().cloned())
     }
 
     pub(super) fn tests_panel(&self) -> Option<Entity<TestsPanel>> {
@@ -195,20 +228,41 @@ impl Root {
 
     // reads the manifests again in the background
     pub(super) fn refresh_tasks(&mut self, cx: &mut Context<Self>) {
-        let Some(root) = self.folder.clone() else {
+        if self.roots.is_empty() {
+            self.runner.tasks.clear();
             return;
-        };
+        }
+        let roots = self.roots.clone();
         self.runner.detecting = Some(cx.spawn(async move |this, cx| {
-            let (tasks, error) = cx.background_spawn(async move { tasks::all(&root) }).await;
+            let found = cx
+                .background_spawn(async move {
+                    roots
+                        .into_iter()
+                        .map(|root| {
+                            let (tasks, error) = tasks::all(&root);
+                            (root, tasks, error)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
             this.update(cx, |this, cx| {
-                this.runner.tasks = tasks;
-                this.runner.detecting = None;
-                if error != this.runner.error {
-                    if let Some(err) = &error {
-                        this.notice(err.clone(), true, cx);
+                let mut list = Vec::new();
+                let mut errors = HashMap::new();
+                for (root, tasks, error) in found {
+                    list.extend(tasks.into_iter().map(|task| RootTask {
+                        root: root.clone(),
+                        task,
+                    }));
+                    if let Some(err) = error {
+                        if this.runner.errors.get(&root) != Some(&err) {
+                            this.notice(err.clone(), true, cx);
+                        }
+                        errors.insert(root, err);
                     }
-                    this.runner.error = error;
                 }
+                this.runner.tasks = list;
+                this.runner.errors = errors;
+                this.runner.detecting = None;
                 cx.notify();
             })
             .ok();
@@ -224,9 +278,13 @@ impl Root {
     // the variables of the focused editor
     fn var_context(&self, cx: &App) -> tasks::VarContext {
         let item = self.workspace.read(cx).file_item(cx);
+        let file = item.and_then(|i| i.path(cx));
         tasks::VarContext {
-            file: item.and_then(|i| i.path(cx)),
-            root: self.folder.clone(),
+            root: file
+                .as_deref()
+                .and_then(|f| self.root_of(f))
+                .or_else(|| self.roots.first().cloned()),
+            file,
             line: item
                 .and_then(|i| i.cursor_position(cx))
                 .map(|(line, _)| line),
@@ -254,7 +312,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.folder.is_none() {
+        if self.roots.is_empty() {
             self.notice("Open a folder to run tasks", false, cx);
             return;
         }
@@ -265,18 +323,37 @@ impl Root {
         }
         let recent = state::current(cx).recent_tasks;
         let mut list = self.runner.tasks.clone();
-        list.sort_by_key(|t| recent.iter().position(|l| *l == t.label));
+        list.sort_by_key(|t| {
+            let name = self.task_name(&t.root, &t.task);
+            recent.iter().position(|l| *l == name)
+        });
         let this = cx.weak_entity();
+        let multi = self.roots.len() > 1;
         let items = list
             .into_iter()
-            .map(|task| PickerItem {
-                label: task.label.clone(),
-                detail: Some(task.shell_line()),
-                hint: Some(task.source.badge().to_string()),
-                accept: later(window, this.clone(), {
-                    let task = task.clone();
-                    move |root, window, cx| root.start_task(task.clone(), None, window, cx)
-                }),
+            .map(|entry| {
+                let badge = entry.task.source.badge();
+                PickerItem {
+                    label: entry.task.label.clone(),
+                    detail: Some(entry.task.shell_line()),
+                    hint: Some(if multi {
+                        format!("{badge} {}", roots::folder_name(&entry.root))
+                    } else {
+                        badge.to_string()
+                    }),
+                    accept: later(window, this.clone(), {
+                        let entry = entry.clone();
+                        move |root, window, cx| {
+                            root.start_task(
+                                entry.root.clone(),
+                                entry.task.clone(),
+                                None,
+                                window,
+                                cx,
+                            )
+                        }
+                    }),
+                }
             })
             .collect();
         let spec = PickerSpec {
@@ -293,7 +370,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         match self.runner.last_task.clone() {
-            Some(task) => self.start_task(task, None, window, cx),
+            Some(last) => self.start_task(last.root, last.task, None, window, cx),
             None => self.notice("No task has run yet", false, cx),
         }
     }
@@ -310,9 +387,9 @@ impl Root {
             .runner
             .last_task
             .as_ref()
-            .map(|t| t.label.as_str())
-            .or(Some(TESTS_LABEL))
-            .and_then(|label| self.task_terminal(label, cx));
+            .map(|t| self.task_name(&t.root, &t.task.clone()))
+            .or_else(|| Some(TESTS_LABEL.to_string()))
+            .and_then(|label| self.task_terminal(&label, cx));
         match front.or(last) {
             Some(terminal) => terminal.read(cx).stop_task(),
             None => self.notice("No task is running", false, cx),
@@ -322,15 +399,12 @@ impl Root {
     // runs a task in its terminal tab, a new pane next to the files when it has none yet
     pub(super) fn start_task(
         &mut self,
+        folder: PathBuf,
         task: tasks::Task,
         test: Option<PendingTest>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(folder) = self.folder.clone() else {
-            self.notice("Open a folder to run tasks", false, cx);
-            return;
-        };
         let env = |name: &str| std::env::var(name).ok();
         let expanded = match tasks::expand_task(&task, &self.var_context(cx), &env) {
             Ok(task) => task,
@@ -342,7 +416,7 @@ impl Root {
         let label = if test.is_some() {
             TESTS_LABEL.to_string()
         } else {
-            task.label.clone()
+            self.task_name(&folder, &task)
         };
         let spec = TaskSpec {
             label: label.clone(),
@@ -354,9 +428,12 @@ impl Root {
         };
         if test.is_none() {
             state::update(cx, |s| {
-                state::push_recent(&mut s.recent_tasks, task.label.clone())
+                state::push_recent(&mut s.recent_tasks, label.clone())
             });
-            self.runner.last_task = Some(task);
+            self.runner.last_task = Some(RootTask {
+                root: spec.root.clone(),
+                task,
+            });
         }
         match &test {
             Some(test) => {
@@ -496,7 +573,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(folder) = self.folder.clone() else {
+        let Some(folder) = self.root_of(&file) else {
             self.notice("Open a folder to run tests", false, cx);
             return;
         };
@@ -520,7 +597,7 @@ impl Root {
                     file,
                     all,
                 };
-                self.start_task(task, Some(test), window, cx);
+                self.start_task(folder, task, Some(test), window, cx);
             }
             Err(err) => self.notice(err, true, cx),
         }
@@ -575,7 +652,7 @@ impl Root {
             .read(cx)
             .file_item(cx)
             .and_then(|i| i.path(cx))
-            .or_else(|| self.folder.clone());
+            .or_else(|| self.roots.first().cloned());
         match file {
             Some(file) => self.run_scope(Scope::All, file, window, cx),
             None => self.notice("Open a folder to run tests", false, cx),
@@ -732,9 +809,14 @@ impl Root {
         if label == TESTS_LABEL {
             return self.rerun_tests(&RerunTests, window, cx);
         }
-        let task = self.runner.tasks.iter().find(|t| t.label == label).cloned();
-        match task.or_else(|| self.runner.last_task.clone()) {
-            Some(task) => self.start_task(task, None, window, cx),
+        let found = self
+            .runner
+            .tasks
+            .iter()
+            .find(|t| self.task_name(&t.root, &t.task) == label)
+            .cloned();
+        match found.or_else(|| self.runner.last_task.clone()) {
+            Some(entry) => self.start_task(entry.root, entry.task, None, window, cx),
             None => self.notice("Task not found", false, cx),
         }
     }
@@ -743,7 +825,7 @@ impl Root {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reload;
+    use crate::{reload, windows::WindowTarget};
     use gpui::TestAppContext;
     use std::{fs, rc::Rc, time::Duration};
     use theme::Theme;
@@ -821,7 +903,13 @@ mod tests {
         let factory: ItemFactory = Rc::new(|_, cx| Box::new(Editor::empty(cx)));
         let root_dir = dir.clone();
         let (root, vcx) = cx.add_window_view(|window, cx| {
-            Root::new(Some(root_dir), Vec::new(), factory, window, cx)
+            Root::new(
+                WindowTarget::folder(root_dir),
+                Vec::new(),
+                factory,
+                window,
+                cx,
+            )
         });
         let ws = root.read_with(vcx, |r, _| r.workspace.clone());
         let store = root.read_with(vcx, |r, _| r.lsp.clone()).unwrap();
@@ -831,19 +919,21 @@ mod tests {
 
         // the user task is detected
         assert!(wait_for(vcx, |vcx| root.read_with(vcx, |r, _| {
-            r.runner.tasks.iter().any(|t| t.label == "boom")
+            r.runner.tasks.iter().any(|t| t.task.label == "boom")
         })));
         let task = root.read_with(vcx, |r, _| {
             r.runner
                 .tasks
                 .iter()
-                .find(|t| t.label == "boom")
+                .find(|t| t.task.label == "boom")
                 .cloned()
                 .unwrap()
         });
 
         // it runs in a pane next to the editor and ends as failed with its problem collected
-        root.update_in(vcx, |r, w, cx| r.start_task(task.clone(), None, w, cx));
+        root.update_in(vcx, |r, w, cx| {
+            r.start_task(task.root.clone(), task.task.clone(), None, w, cx)
+        });
         assert_eq!(ws.read_with(vcx, |ws, _| ws.pane_ids().len()), 2);
         let status = |vcx: &mut gpui::VisualTestContext| {
             ws.read_with(vcx, |ws, cx| {
@@ -886,7 +976,9 @@ mod tests {
             file: dir.join("src/lib.rs"),
             all: true,
         };
-        root.update_in(vcx, |r, w, cx| r.start_task(fake, Some(pending), w, cx));
+        root.update_in(vcx, |r, w, cx| {
+            r.start_task(dir.clone(), fake, Some(pending), w, cx)
+        });
         let failed = wait_for(vcx, |vcx| root.read_with(vcx, |r, _| r.failed_tests()) == 1);
         let entries = root.read_with(vcx, |r, _| r.runner.entries.clone());
         let screen = ws.read_with(vcx, |ws, cx| {
@@ -956,7 +1048,13 @@ mod tests {
         let factory: ItemFactory = Rc::new(|_, cx| Box::new(Editor::empty(cx)));
         let root_dir = dir.clone();
         let (root, vcx) = cx.add_window_view(|window, cx| {
-            Root::new(Some(root_dir), Vec::new(), factory, window, cx)
+            Root::new(
+                WindowTarget::folder(root_dir),
+                Vec::new(),
+                factory,
+                window,
+                cx,
+            )
         });
         let ws = root.read_with(vcx, |r, _| r.workspace.clone());
         let store = root.read_with(vcx, |r, _| r.lsp.clone()).unwrap();
@@ -968,20 +1066,28 @@ mod tests {
         };
         let task_named = |vcx: &mut gpui::VisualTestContext, label: &str| {
             root.read_with(vcx, |r, _| {
-                r.runner.tasks.iter().find(|t| t.label == label).cloned()
+                r.runner
+                    .tasks
+                    .iter()
+                    .find(|t| t.task.label == label)
+                    .cloned()
             })
         };
         assert!(wait_for(vcx, |vcx| task_named(vcx, "cargo build").is_some()));
 
         // a clean build succeeds
         let build = task_named(vcx, "cargo build").unwrap();
-        root.update_in(vcx, |r, w, cx| r.start_task(build.clone(), None, w, cx));
+        root.update_in(vcx, |r, w, cx| {
+            r.start_task(build.root.clone(), build.task.clone(), None, w, cx)
+        });
         assert!(wait_for(vcx, |vcx| status(vcx, "cargo build")
             == Some(workspace::ItemStatus::Success)));
 
         // a type error ends the build and lands in the diagnostics with its location
         fs::write(&lib, good.replace("a + b", "a + \"b\"")).unwrap();
-        root.update_in(vcx, |r, w, cx| r.start_task(build.clone(), None, w, cx));
+        root.update_in(vcx, |r, w, cx| {
+            r.start_task(build.root.clone(), build.task.clone(), None, w, cx)
+        });
         assert!(wait_for(vcx, |vcx| matches!(
             status(vcx, "cargo build"),
             Some(workspace::ItemStatus::Failed(_))

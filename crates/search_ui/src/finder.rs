@@ -134,17 +134,18 @@ pub enum FinderEvent {
 
 impl EventEmitter<FinderEvent> for Finder {}
 
-// what a row stands for
+// what a row stands for, `Indexed` is (root, file)
 #[derive(Clone)]
 enum Target {
-    Indexed(usize),
+    Indexed(usize, usize),
     Path(PathBuf),
 }
 
 pub struct Finder {
     modal: Entity<Modal>,
-    index: Entity<FileIndexModel>,
-    root: PathBuf,
+    // one index per workspace root
+    indexes: Vec<Entity<FileIndexModel>>,
+    roots: Vec<PathBuf>,
     // most recent first, absolute
     recent: Vec<PathBuf>,
     targets: Vec<Target>,
@@ -154,32 +155,55 @@ pub struct Finder {
 
 impl Finder {
     pub fn new(
-        index: Entity<FileIndexModel>,
+        indexes: Vec<Entity<FileIndexModel>>,
         recent: Vec<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let modal = cx.new(|cx| Modal::new("Go to file (name:line:col)", window, cx));
-        let root = index.read(cx).root().to_path_buf();
-        let subscriptions = vec![
-            cx.subscribe(&modal, Self::on_modal),
-            cx.subscribe(&index, |this, _, _: &IndexUpdated, cx| this.refresh(cx)),
-        ];
+        let roots = indexes
+            .iter()
+            .map(|i| i.read(cx).root().to_path_buf())
+            .collect();
+        let mut subscriptions = vec![cx.subscribe(&modal, Self::on_modal)];
+        for index in &indexes {
+            subscriptions
+                .push(cx.subscribe(index, |this, _, _: &IndexUpdated, cx| this.refresh(cx)));
+        }
         let mut this = Self {
             modal,
-            index,
-            root,
+            indexes,
+            roots,
             recent,
             targets: Vec::new(),
             task: None,
             _subscriptions: subscriptions,
         };
         // an index the user asked to include ignored files in is rebuilt fresh
-        let include = this.index.read(cx).include_ignored();
+        let include = this.include_ignored(cx);
         this.modal
             .update(cx, |m, cx| m.set_chip(Some(("ignored", include)), cx));
         this.refresh(cx);
         this
+    }
+
+    // the chip covers every root, it is on when the first index includes them
+    fn include_ignored(&self, cx: &App) -> bool {
+        self.indexes
+            .first()
+            .is_some_and(|i| i.read(cx).include_ignored())
+    }
+
+    // roots show their name in front of the path once there is more than one
+    fn prefix(&self, root: usize) -> Option<String> {
+        (self.roots.len() > 1).then(|| roots::folder_name(&self.roots[root]))
+    }
+
+    fn display_rel(&self, root: usize, rel: &str) -> String {
+        match self.prefix(root) {
+            Some(prefix) => format!("{prefix}/{rel}"),
+            None => rel.to_string(),
+        }
     }
 
     fn on_modal(&mut self, _: Entity<Modal>, event: &ModalEvent, cx: &mut Context<Self>) {
@@ -192,9 +216,9 @@ impl Finder {
                 let query = self.modal.read(cx).query(cx);
                 let location = parse_location(&query);
                 let path = match target {
-                    Target::Indexed(ix) => {
-                        let index = self.index.read(cx).index();
-                        self.root.join(&index.files[ix].rel)
+                    Target::Indexed(root, ix) => {
+                        let index = self.indexes[root].read(cx).index();
+                        self.roots[root].join(&index.files[ix].rel)
                     }
                     Target::Path(path) => path,
                 };
@@ -206,9 +230,10 @@ impl Finder {
                 });
             }
             ModalEvent::Chip => {
-                let on = !self.index.read(cx).include_ignored();
-                self.index
-                    .update(cx, |index, cx| index.set_include_ignored(on, cx));
+                let on = !self.include_ignored(cx);
+                for index in &self.indexes {
+                    index.update(cx, |index, cx| index.set_include_ignored(on, cx));
+                }
                 self.modal
                     .update(cx, |m, cx| m.set_chip(Some(("ignored", on)), cx));
                 self.refresh(cx);
@@ -218,15 +243,19 @@ impl Finder {
         }
     }
 
+    // the path as listed: relative to its root, with the root name when there are several
     fn rel_of(&self, path: &Path) -> String {
-        path.strip_prefix(&self.root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .into_owned()
+        match roots::index_for(&self.roots, path) {
+            Some(root) => {
+                let rel = path.strip_prefix(&self.roots[root]).unwrap_or(path);
+                self.display_rel(root, &rel.to_string_lossy())
+            }
+            None => path.to_string_lossy().into_owned(),
+        }
     }
 
-    // recently opened files first, then the start of the index
-    fn recent_rows(&mut self, index: &FileIndex) -> Vec<(Target, ModalRow)> {
+    // recently opened files first, then the start of each index
+    fn recent_rows(&mut self, indexes: &[Arc<FileIndex>]) -> Vec<(Target, ModalRow)> {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for path in &self.recent {
@@ -238,12 +267,15 @@ impl Finder {
                 out.push((Target::Path(path.clone()), row_for(&rel, &[])));
             }
         }
-        for (ix, file) in index.files.iter().enumerate() {
-            if out.len() >= LIMIT {
-                break;
-            }
-            if seen.insert(file.rel.clone()) {
-                out.push((Target::Indexed(ix), row_for(&file.rel, &[])));
+        for (root, index) in indexes.iter().enumerate() {
+            for (ix, file) in index.files.iter().enumerate() {
+                if out.len() >= LIMIT {
+                    break;
+                }
+                let rel = self.display_rel(root, &file.rel);
+                if seen.insert(rel.clone()) {
+                    out.push((Target::Indexed(root, ix), row_for(&rel, &[])));
+                }
             }
         }
         out
@@ -252,9 +284,10 @@ impl Finder {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let query = self.modal.read(cx).query(cx);
         let location_text = parse_location(&query).text.to_string();
-        let model = self.index.read(cx);
-        let (index, building) = (model.index(), model.is_building());
-        let count = index.len();
+        let indexes: Vec<Arc<FileIndex>> =
+            self.indexes.iter().map(|i| i.read(cx).index()).collect();
+        let building = self.indexes.iter().any(|i| i.read(cx).is_building());
+        let count: usize = indexes.iter().map(|i| i.len()).sum();
         let status = if building {
             "Indexing files...".to_string()
         } else {
@@ -273,21 +306,45 @@ impl Finder {
         });
         if location_text.trim().is_empty() {
             self.task = None;
-            let rows = self.recent_rows(&index);
+            let rows = self.recent_rows(&indexes);
             self.show(rows, cx);
             return;
         }
+        let prefixes: Vec<Option<String>> = (0..indexes.len()).map(|r| self.prefix(r)).collect();
         self.task = Some(cx.spawn(async move |this, cx| {
             let found = cx
                 .background_spawn({
-                    let index = index.clone();
-                    async move { match_files(&index, &location_text, LIMIT) }
+                    let indexes = indexes.clone();
+                    async move {
+                        // the best hits of every root, merged by score
+                        let mut all: Vec<(usize, FileHit)> = Vec::new();
+                        for (root, index) in indexes.iter().enumerate() {
+                            all.extend(
+                                match_files(index, &location_text, LIMIT)
+                                    .into_iter()
+                                    .map(|hit| (root, hit)),
+                            );
+                        }
+                        all.sort_by_key(|(root, hit)| {
+                            (
+                                std::cmp::Reverse(hit.score),
+                                indexes[*root].files[hit.index].rel.len(),
+                            )
+                        });
+                        all.truncate(LIMIT);
+                        all
+                    }
                 })
                 .await;
             this.update(cx, |this, cx| {
                 let rows = found
                     .iter()
-                    .map(|hit| (Target::Indexed(hit.index), hit_row(&index, hit)))
+                    .map(|(root, hit)| {
+                        (
+                            Target::Indexed(*root, hit.index),
+                            hit_row(&indexes[*root], prefixes[*root].as_deref(), hit),
+                        )
+                    })
                     .collect();
                 this.show(rows, cx);
             })
@@ -307,7 +364,9 @@ impl Finder {
         self.targets
             .iter()
             .map(|t| match t {
-                Target::Indexed(ix) => self.index.read(cx).index().files[*ix].rel.clone(),
+                Target::Indexed(root, ix) => {
+                    self.display_rel(*root, &self.indexes[*root].read(cx).index().files[*ix].rel)
+                }
                 Target::Path(p) => self.rel_of(p),
             })
             .collect()
@@ -341,8 +400,17 @@ fn row_for(rel: &str, hits: &[u32]) -> ModalRow {
     }
 }
 
-fn hit_row(index: &FileIndex, hit: &FileHit) -> ModalRow {
-    row_for(&index.files[hit.index].rel, &hit.hits)
+// the root name goes in front of the path, so the hit positions move with it
+fn hit_row(index: &FileIndex, prefix: Option<&str>, hit: &FileHit) -> ModalRow {
+    let rel = &index.files[hit.index].rel;
+    match prefix {
+        Some(prefix) => {
+            let shift = prefix.chars().count() as u32 + 1;
+            let hits: Vec<u32> = hit.hits.iter().map(|h| h + shift).collect();
+            row_for(&format!("{prefix}/{rel}"), &hits)
+        }
+        None => row_for(rel, &hit.hits),
+    }
 }
 
 impl Focusable for Finder {
@@ -395,7 +463,8 @@ mod view_tests {
         let root = dir.to_path_buf();
         let index = cx.new(|cx| FileIndexModel::new(root, cx));
         let model = index.clone();
-        let (finder, vcx) = cx.add_window_view(|window, cx| Finder::new(model, recent, window, cx));
+        let (finder, vcx) =
+            cx.add_window_view(|window, cx| Finder::new(vec![model], recent, window, cx));
         settle(vcx);
         (index, finder, vcx)
     }
@@ -482,5 +551,44 @@ mod view_tests {
         assert!(labels.contains(&"src/new.rs".to_string()));
         assert!(!labels.contains(&"README.md".to_string()));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    async fn several_roots_share_one_list_with_their_names(cx: &mut TestAppContext) {
+        let (one, two) = (fixture("multi-one"), fixture("multi-two"));
+        init(cx);
+        let indexes: Vec<_> = [&one, &two]
+            .iter()
+            .map(|dir| {
+                let root = dir.to_path_buf();
+                cx.new(|cx| FileIndexModel::new(root, cx))
+            })
+            .collect();
+        let (finder, vcx) =
+            cx.add_window_view(|window, cx| Finder::new(indexes, Vec::new(), window, cx));
+        settle(vcx);
+        let (a, b) = (roots::folder_name(&one), roots::folder_name(&two));
+        let labels = finder.read_with(vcx, |f, cx| f.labels(cx));
+        assert_eq!(labels.len(), 8);
+        assert!(labels.contains(&format!("{a}/src/main.rs")));
+        assert!(labels.contains(&format!("{b}/src/main.rs")));
+        // a query finds the file in both roots
+        finder.update(vcx, |f, cx| {
+            f.modal.update(cx, |m, cx| m.set_query("mnrs", cx))
+        });
+        settle(vcx);
+        let labels = finder.read_with(vcx, |f, cx| f.labels(cx));
+        assert_eq!(labels.len(), 2);
+        // a recent file shows up with its root name too
+        let recent = vec![two.join("src/lib.rs")];
+        finder.update(vcx, |f, cx| {
+            f.recent = recent;
+            f.modal.update(cx, |m, cx| m.set_query("", cx))
+        });
+        settle(vcx);
+        let labels = finder.read_with(vcx, |f, cx| f.labels(cx));
+        assert_eq!(labels[0], format!("{b}/src/lib.rs"));
+        let _ = fs::remove_dir_all(&one);
+        let _ = fs::remove_dir_all(&two);
     }
 }

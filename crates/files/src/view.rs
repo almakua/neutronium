@@ -34,6 +34,14 @@ enum MenuAction {
     OpenTerminal,
     OpenSplit,
     History,
+    RemoveFolder,
+    ToggleIgnored,
+}
+
+// a workspace root being dragged to a new place
+#[derive(Clone)]
+pub struct DraggedRoot {
+    path: PathBuf,
 }
 
 // the preview shown under the pointer while dragging a row
@@ -130,6 +138,11 @@ impl FilesPanel {
             None if row.ignored => theme.muted_fg.opacity(0.7),
             None => theme.fg,
         };
+        let branch = row
+            .is_root
+            .then(|| self.roots.iter().find(|r| r.tree.root() == row.path))
+            .flatten()
+            .and_then(|r| r.branch.clone());
         let icon = if is_dir {
             folder_icon(row.expanded)
         } else {
@@ -183,9 +196,22 @@ impl FilesPanel {
                 .min_w_0()
                 .truncate()
                 .text_color(name_color)
+                .when(row.is_root, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                 .child(row.name.clone())
                 .into_any_element()
         };
+        let pill = branch.map(|branch| {
+            div()
+                .flex_none()
+                .max_w(px(90.))
+                .truncate()
+                .px_1()
+                .rounded_full()
+                .bg(theme.hover)
+                .text_xs()
+                .text_color(theme.muted_fg)
+                .child(branch)
+        });
 
         let badge = status.filter(|_| !editing_here).map(|status| {
             let color = status_color(theme, status);
@@ -228,6 +254,7 @@ impl FilesPanel {
             .child(chevron)
             .child(icon_svg(icon, row.ignored))
             .child(label)
+            .children(pill)
             .children(badge);
         if !is_new {
             let click_path = path.clone();
@@ -257,20 +284,46 @@ impl FilesPanel {
                         this.open_menu(event.position, menu_path.clone(), kind, window, cx)
                     }),
                 )
-                .on_drag(
-                    DraggedPaths {
-                        paths: vec![drag_path],
-                    },
-                    move |_, _, _, cx| {
-                        let label = drag_name.clone();
-                        cx.new(|_| DragPreview { label })
-                    },
-                );
+                .when(!row.is_root, |d| {
+                    d.on_drag(
+                        DraggedPaths {
+                            paths: vec![drag_path],
+                        },
+                        move |_, _, _, cx| {
+                            let label = drag_name.clone();
+                            cx.new(|_| DragPreview { label })
+                        },
+                    )
+                });
+            if row.is_root {
+                // a root row is dragged to reorder roots instead of being dropped as a file
+                let (root_path, root_name) = (path.clone(), row.name.clone());
+                let target = path.clone();
+                el = el
+                    .on_drag(
+                        DraggedRoot {
+                            path: root_path.clone(),
+                        },
+                        move |_, _, _, cx| {
+                            let label: SharedString = root_name.clone().into();
+                            cx.new(|_| DragPreview { label })
+                        },
+                    )
+                    .drag_over::<DraggedRoot>(|s, _, _, _| s.border_t_2())
+                    .on_drop(cx.listener(move |this, dragged: &DraggedRoot, _, cx| {
+                        this.move_root(&dragged.path, &target, cx)
+                    }));
+            }
         }
         el.into_any_element()
     }
 
-    fn menu_items(&self, kind: Kind, is_root: bool) -> Vec<(&'static str, MenuAction, bool)> {
+    fn menu_items(
+        &self,
+        kind: Kind,
+        is_root: bool,
+        ignored_hidden: bool,
+    ) -> Vec<(&'static str, MenuAction, bool)> {
         let mut items = vec![
             ("New File", MenuAction::NewFile, false),
             ("New Folder", MenuAction::NewFolder, !is_root),
@@ -293,6 +346,22 @@ impl FilesPanel {
         if kind == Kind::File {
             items.push(("Open in Split Right", MenuAction::OpenSplit, false));
             items.push(("File History", MenuAction::History, false));
+        }
+        if is_root {
+            items.push((
+                if ignored_hidden {
+                    "Show Ignored Files"
+                } else {
+                    "Hide Ignored Files"
+                },
+                MenuAction::ToggleIgnored,
+                false,
+            ));
+            items.push((
+                "Remove Folder from Workspace",
+                MenuAction::RemoveFolder,
+                false,
+            ));
         }
         items
     }
@@ -322,13 +391,16 @@ impl FilesPanel {
                 how: Open::Split,
             }),
             MenuAction::History => cx.emit(FilesEvent::History(path)),
+            MenuAction::RemoveFolder => cx.emit(FilesEvent::RemoveRoot(path)),
+            MenuAction::ToggleIgnored => self.toggle_root_ignored(&path, cx),
         }
         cx.notify();
     }
 
     fn render_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
-        let is_root = menu.path == self.tree.root();
+        let is_root = self.is_root(&menu.path);
+        let ignored_hidden = self.root_hides_ignored(&menu.path);
         let mut list = div()
             .id("files-menu")
             .occlude()
@@ -345,8 +417,10 @@ impl FilesPanel {
                 this.menu = None;
                 cx.notify();
             }));
-        for (ix, (label, action, separator)) in
-            self.menu_items(menu.kind, is_root).into_iter().enumerate()
+        for (ix, (label, action, separator)) in self
+            .menu_items(menu.kind, is_root, ignored_hidden)
+            .into_iter()
+            .enumerate()
         {
             let (path, kind) = (menu.path.clone(), menu.kind);
             list = list.child(
@@ -383,14 +457,14 @@ impl FilesPanel {
     }
 
     fn render_header(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let root = self.tree.root().to_path_buf();
-        let name = root.file_name().map_or_else(
-            || root.display().to_string(),
-            |n| n.to_string_lossy().into(),
-        );
-        let hidden = self.tree.hide_ignored();
-        let new_file_dir = root.clone();
-        let new_dir_dir = root;
+        let roots = self.roots();
+        let name = match roots.as_slice() {
+            [root] => roots::folder_name(root),
+            _ => "Explorer".to_string(),
+        };
+        let hidden = self.hide_ignored();
+        let new_file_dir = roots.first().cloned().unwrap_or_default();
+        let new_dir_dir = new_file_dir.clone();
         div()
             .flex_none()
             .h(px(32.))
@@ -428,6 +502,12 @@ impl FilesPanel {
                     let dir = this.selected_dir().unwrap_or_else(|| new_dir_dir.clone());
                     this.start_new(dir, Kind::Dir, window, cx)
                 }),
+            ))
+            .child(header_button(
+                "add-folder",
+                "icons/plus.svg",
+                theme,
+                cx.listener(|_, _, _, cx| cx.emit(FilesEvent::AddFolder)),
             ))
             .child(header_button(
                 "collapse",
@@ -478,8 +558,9 @@ impl Render for FilesPanel {
         .size_full()
         .track_scroll(self.scroll.clone());
 
-        let root_target =
-            cx.has_active_drag() && self.drop_target.as_deref() == Some(self.tree.root());
+        let root_target = cx.has_active_drag()
+            && !self.multi()
+            && self.drop_target.as_deref() == self.roots.first().map(|r| r.tree.root());
         let header = self.render_header(&theme, cx);
         let menu = self.render_menu(&theme, cx);
         let error = self.error.clone();
@@ -502,6 +583,7 @@ impl Render for FilesPanel {
             .on_action(cx.listener(|this, _: &RenameSelected, window, cx| {
                 if this.edit.is_none()
                     && let Some(ix) = this.selected_index()
+                    && !this.rows[ix].is_root
                 {
                     let path = this.rows[ix].path.clone();
                     this.start_rename(path, window, cx);
@@ -510,6 +592,7 @@ impl Render for FilesPanel {
             .on_action(cx.listener(|this, _: &DeleteSelected, window, cx| {
                 if this.edit.is_none()
                     && let Some(ix) = this.selected_index()
+                    && !this.rows[ix].is_root
                 {
                     let path = this.rows[ix].path.clone();
                     this.delete(path, window, cx);
@@ -517,9 +600,7 @@ impl Render for FilesPanel {
             }))
             .on_action(cx.listener(|this, _: &NewFileInSelected, window, cx| {
                 if this.edit.is_none() {
-                    let dir = this
-                        .selected_dir()
-                        .unwrap_or_else(|| this.tree.root().to_path_buf());
+                    let dir = this.selected_dir().unwrap_or_else(|| this.first_root());
                     this.start_new(dir, Kind::File, window, cx);
                 }
             }))
@@ -556,14 +637,14 @@ impl Render for FilesPanel {
                     .on_drop(cx.listener(|this, dragged: &DraggedPaths, window, cx| {
                         this.dropped(dragged.paths.clone(), window.modifiers().alt, cx)
                     }))
-                    .on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
-                        this.dropped(dropped.paths().to_vec(), true, cx)
+                    .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
+                        this.dropped_external(dropped.paths().to_vec(), window, cx)
                     }))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                            // empty space below the rows opens the menu of the root
-                            let root = this.tree.root().to_path_buf();
+                            // empty space below the rows opens the menu of the first root
+                            let root = this.first_root();
                             this.open_menu(event.position, root, Kind::Dir, window, cx)
                         }),
                     )

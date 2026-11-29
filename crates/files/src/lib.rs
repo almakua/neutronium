@@ -19,3 +19,4 @@ pub use reader::read_dir;
 pub use sort::natural_cmp;
 pub use status::{StatusMap, propagate};
 pub use tree::{Kind, RawEntry, Row, Tree, entry_order};
+pub use view::DraggedRoot;

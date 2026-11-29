@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     ops::Range,
     path::PathBuf,
     rc::Rc,
@@ -102,7 +103,11 @@ enum State {
 }
 
 pub struct SearchPanel {
-    root: PathBuf,
+    roots: Vec<PathBuf>,
+    // the only root searched, none for all of them
+    filter: Option<usize>,
+    // files already listed, so nested roots do not report one twice
+    seen: HashSet<PathBuf>,
     query: Entity<LineInput>,
     replace: Entity<LineInput>,
     include: Entity<LineInput>,
@@ -128,7 +133,7 @@ pub struct SearchPanel {
 }
 
 impl SearchPanel {
-    pub fn new(root: PathBuf, width: Pixels, cx: &mut Context<Self>) -> Self {
+    pub fn new(roots: Vec<PathBuf>, width: Pixels, cx: &mut Context<Self>) -> Self {
         let input = |placeholder: &str, cx: &mut Context<Self>| {
             cx.new(|cx| LineInput::new("LineInput SearchInput", placeholder, cx))
         };
@@ -147,7 +152,9 @@ impl SearchPanel {
             cx.notify();
         }));
         Self {
-            root,
+            roots,
+            filter: None,
+            seen: HashSet::new(),
             query,
             replace,
             include,
@@ -173,6 +180,28 @@ impl SearchPanel {
 
     pub fn set_width(&mut self, width: Pixels) {
         self.width = width;
+    }
+
+    // the folders to search, a running or finished search is done again
+    pub fn set_roots(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.roots == roots {
+            return;
+        }
+        self.roots = roots;
+        if self.filter.is_some_and(|ix| ix >= self.roots.len()) {
+            self.filter = None;
+        }
+        if !self.query.read(cx).text().is_empty() {
+            self.search_later(Duration::ZERO, cx);
+        }
+        cx.notify();
+    }
+
+    fn selected_roots(&self) -> Vec<PathBuf> {
+        match self.filter {
+            Some(ix) => self.roots.get(ix).cloned().into_iter().collect(),
+            None => self.roots.clone(),
+        }
     }
 
     // focuses the query, optionally replacing it with the editor's selection
@@ -224,6 +253,7 @@ impl SearchPanel {
         self.update_replacer(cx);
         let query = self.current_query(cx);
         self.files.clear();
+        self.seen.clear();
         self.rows.clear();
         self.selected = None;
         if query.pattern.is_empty() {
@@ -241,16 +271,33 @@ impl SearchPanel {
         self.state = State::Searching;
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = cancel.clone();
-        let root = self.root.clone();
+        let roots = self.selected_roots();
         self.task = Some(cx.spawn(async move |this, cx| {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<FileMatches>();
             let worker = cx.background_spawn(async move {
-                search::search(&root, &query, &cancel, &|file| {
-                    let _ = tx.unbounded_send(file);
-                })
+                // the roots are walked one after the other, the results add up
+                let mut total = Summary {
+                    matches: 0,
+                    files: 0,
+                    truncated: false,
+                    cancelled: false,
+                };
+                for root in &roots {
+                    let summary = search::search(root, &query, &cancel, &|file| {
+                        let _ = tx.unbounded_send(file);
+                    })?;
+                    total.matches += summary.matches;
+                    total.files += summary.files;
+                    total.truncated |= summary.truncated;
+                    total.cancelled |= summary.cancelled;
+                    if summary.truncated || summary.cancelled {
+                        break;
+                    }
+                }
+                Ok(total)
             });
             while let Some(first) = rx.next().await {
                 let mut batch = vec![first];
@@ -289,12 +336,20 @@ impl SearchPanel {
     }
 
     fn push_file(&mut self, file: FileMatches) {
-        let rel = file
-            .path
-            .strip_prefix(&self.root)
+        if !self.seen.insert(file.path.clone()) {
+            return;
+        }
+        let root = roots::index_for(&self.roots, &file.path);
+        let rel = root
+            .and_then(|ix| file.path.strip_prefix(&self.roots[ix]).ok())
             .unwrap_or(&file.path)
             .to_string_lossy()
             .into_owned();
+        // with several roots the root name leads the path
+        let rel = match root.filter(|_| self.roots.len() > 1) {
+            Some(ix) => format!("{}/{rel}", roots::folder_name(&self.roots[ix])),
+            None => rel,
+        };
         self.files.push(FileResult {
             path: file.path,
             rel,
@@ -543,6 +598,54 @@ impl SearchPanel {
     }
 
     // rendering
+
+    // one chip per root plus "All", only when there is a choice
+    fn root_chips(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if self.roots.len() < 2 {
+            return None;
+        }
+        let chip = |id: usize,
+                    label: String,
+                    active: bool,
+                    filter: Option<usize>,
+                    cx: &mut Context<Self>| {
+            div()
+                .id(("root-chip", id))
+                .flex_none()
+                .max_w(px(110.))
+                .truncate()
+                .px_2()
+                .rounded_full()
+                .border_1()
+                .border_color(if active { theme.accent } else { theme.border })
+                .when(active, |d| d.bg(theme.accent.opacity(0.2)))
+                .text_xs()
+                .text_color(if active { theme.fg } else { theme.muted_fg })
+                .cursor_pointer()
+                .hover(|s| s.bg(theme.hover))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.filter = filter;
+                    this.search_later(Duration::ZERO, cx);
+                }))
+                .child(label)
+        };
+        let mut row = div().pl(px(22.)).flex().flex_wrap().gap(px(4.));
+        row = row.child(chip(0, "All".into(), self.filter.is_none(), None, cx));
+        for (ix, root) in self.roots.iter().enumerate() {
+            row = row.child(chip(
+                ix + 1,
+                roots::folder_name(root),
+                self.filter == Some(ix),
+                Some(ix),
+                cx,
+            ));
+        }
+        Some(row)
+    }
 
     fn status_text(&self) -> (String, bool) {
         let (matches, files) = self.match_counts(None);
@@ -930,7 +1033,8 @@ impl Render for SearchPanel {
                     .child(query_row)
                     .children(replace_row)
                     .child(div().pl(px(22.)).child(self.include.clone()))
-                    .child(div().pl(px(22.)).child(self.exclude.clone())),
+                    .child(div().pl(px(22.)).child(self.exclude.clone()))
+                    .children(self.root_chips(&theme, cx)),
             )
             .child(
                 div()
@@ -1023,7 +1127,7 @@ mod view_tests {
     ) -> (Entity<SearchPanel>, &'a mut gpui::VisualTestContext) {
         init(cx);
         let root = dir.to_path_buf();
-        let (panel, vcx) = cx.add_window_view(|_, cx| SearchPanel::new(root, px(300.), cx));
+        let (panel, vcx) = cx.add_window_view(|_, cx| SearchPanel::new(vec![root], px(300.), cx));
         (panel, vcx)
     }
 
@@ -1197,5 +1301,31 @@ mod view_tests {
             "b_a() {}\n"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    async fn several_roots_are_searched_with_a_filter(cx: &mut TestAppContext) {
+        let (one, two) = (fixture("multi-one"), fixture("multi-two"));
+        init(cx);
+        let roots = vec![one.clone(), two.clone()];
+        let (panel, vcx) = cx.add_window_view(|_, cx| SearchPanel::new(roots, px(300.), cx));
+        type_query(&panel, "needle", vcx);
+        let (a, b) = (roots::folder_name(&one), roots::folder_name(&two));
+        // the root name leads each path
+        let names: Vec<String> = found(&panel, vcx).into_iter().map(|f| f.0).collect();
+        assert_eq!(names.len(), 6);
+        assert!(names.contains(&format!("{a}/src/lib.rs")));
+        assert!(names.contains(&format!("{b}/README.md")));
+        // the chip narrows the search to one root
+        panel.update(vcx, |p, cx| {
+            p.filter = Some(1);
+            p.search_later(Duration::ZERO, cx);
+        });
+        settle(vcx);
+        let names: Vec<String> = found(&panel, vcx).into_iter().map(|f| f.0).collect();
+        assert_eq!(names.len(), 3);
+        assert!(names.iter().all(|n| n.starts_with(&format!("{b}/"))));
+        let _ = fs::remove_dir_all(&one);
+        let _ = fs::remove_dir_all(&two);
     }
 }

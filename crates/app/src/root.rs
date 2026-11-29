@@ -36,13 +36,15 @@ use workspace::{
 };
 
 use crate::{
-    CommandPalette, FileHistory, FindFiles, FindInFiles, FocusFiles, FocusGit,
-    GoToLine as GoToLineAction, IpcMessage, NewTerminal, NewTerminalTab, OpenConfigFile, OpenFile,
-    OpenFolder, OpenKeymapFile, OpenSettings, Quit, SelectTheme, ShowHistory, ToggleSidebar,
+    AddFolderToWorkspace, CloseWindow, CommandPalette, FileHistory, FindFiles, FindInFiles,
+    FocusFiles, FocusGit, GoToLine as GoToLineAction, IpcMessage, NewTerminal, NewTerminalTab,
+    OpenConfigFile, OpenFile, OpenFolder, OpenKeymapFile, OpenRecent, OpenSettings, Quit,
+    RemoveFolderFromWorkspace, SaveWorkspaceAs, SelectTheme, ShowHistory, ToggleSidebar,
     ToggleSidebarPosition, keymap, reload,
     session::{self, Session},
     settings::{SettingsEvent, SettingsView},
     state::{self, MAX_SIDEBAR, MIN_SIDEBAR},
+    windows::{self, WindowTarget},
 };
 
 mod runner;
@@ -77,15 +79,22 @@ struct Overlay {
 
 pub struct Root {
     workspace: Entity<Workspace>,
-    // the root of this window, shown in the sidebar
-    folder: Option<PathBuf>,
+    // the folders of this window, shown in the sidebar
+    roots: Vec<PathBuf>,
+    // the `.neutronium-workspace` the roots came from or were saved to
+    workspace_file: Option<PathBuf>,
+    // its `[settings]`, applied over the config while this window is active
+    settings: Option<toml::Table>,
     panel: Option<Entity<FilesPanel>>,
     _panel_subscription: Option<Subscription>,
-    git: Option<Entity<GitModel>>,
+    // one model per repository, keyed by its top folder (or the root outside a repository)
+    gits: Vec<(PathBuf, Entity<GitModel>)>,
     git_panel: Option<Entity<GitPanel>>,
+    _git_panel_subscription: Option<Subscription>,
     picker: Option<Entity<BranchPicker>>,
     sidebar_tab: SidebarTab,
-    index: Option<Entity<FileIndexModel>>,
+    // one file index per root
+    indexes: Vec<Entity<FileIndexModel>>,
     search: Option<Entity<SearchPanel>>,
     _search_subscription: Option<Subscription>,
     overlay: Option<Overlay>,
@@ -116,7 +125,7 @@ pub struct Root {
 
 impl Root {
     pub fn new(
-        folder: Option<PathBuf>,
+        target: WindowTarget,
         files: Vec<PathSpec>,
         factory: ItemFactory,
         window: &mut Window,
@@ -158,7 +167,7 @@ impl Root {
             // the git status may have changed while the window was in the background
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();
-                if let Some(git) = &this.git {
+                for (_, git) in &this.gits {
                     git.update(cx, |git, cx| {
                         git.window_active = active;
                         if active {
@@ -166,14 +175,22 @@ impl Root {
                         }
                     });
                 }
-                if active && let Some(panel) = &this.panel {
-                    panel.update(cx, |panel, cx| panel.refresh_status(cx));
+                if active {
+                    reload::set_overrides(this.settings.clone(), cx);
+                    if let Some(panel) = &this.panel {
+                        panel.update(cx, |panel, cx| panel.refresh_status(cx));
+                    }
                 }
             }),
         ];
 
         if let Some(store) = &lsp {
             subscriptions.push(cx.subscribe_in(store, window, Self::on_lsp_event));
+            // the servers stop caring about the roots of a window that is gone
+            let (store, owner) = (store.clone(), cx.entity_id());
+            subscriptions.push(cx.on_release(move |_, cx| {
+                store.update(cx, |store, cx| store.set_roots(owner, Vec::new(), cx));
+            }));
         }
         let bus = editor::run_bus(cx);
         subscriptions.push(cx.subscribe_in(&bus, window, Self::on_run_request));
@@ -184,14 +201,17 @@ impl Root {
         }
         let mut this = Self {
             workspace,
-            folder: None,
+            roots: Vec::new(),
+            workspace_file: None,
+            settings: None,
             panel: None,
             _panel_subscription: None,
-            git: None,
+            gits: Vec::new(),
             git_panel: None,
+            _git_panel_subscription: None,
             picker: None,
             sidebar_tab: SidebarTab::Files,
-            index: None,
+            indexes: Vec::new(),
             search: None,
             _search_subscription: None,
             overlay: None,
@@ -220,8 +240,8 @@ impl Root {
             runner: runner::RunnerState::default(),
             _subscriptions: subscriptions,
         };
-        if let Some(folder) = folder {
-            this.set_root(folder, window, cx);
+        if !target.is_empty() {
+            this.set_roots(target, window, cx);
         }
         if let Err(err) = this.open_files(&files, Mode::Tab, None, None, window, cx) {
             eprintln!("{err}");
@@ -229,64 +249,312 @@ impl Root {
         this
     }
 
-    pub fn folder(&self) -> Option<&Path> {
-        self.folder.as_deref()
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+
+    pub fn workspace_file(&self) -> Option<&Path> {
+        self.workspace_file.as_deref()
+    }
+
+    // the name of the window: the workspace file, the root, or `root + n`
+    pub fn title(&self, cx: &gpui::App) -> String {
+        roots::title(&self.roots, self.workspace_file.as_deref())
+            .or_else(|| {
+                self.workspace
+                    .read(cx)
+                    .active_item()
+                    .map(|item| item.title(cx).to_string())
+            })
+            .unwrap_or_else(|| "Neutronium".into())
     }
 
     pub fn has_origin(&self, origin: u64, cx: &gpui::App) -> bool {
         self.workspace.read(cx).has_origin(origin, cx)
     }
 
-    // makes `folder` the root of this window and rebuilds the sidebar
+    // what to bring back for this window at the next launch, none without folders
+    pub fn saved_window(&self, window: &Window) -> Option<state::SavedWindow> {
+        if self.roots.is_empty() {
+            return None;
+        }
+        let bounds = |b: gpui::Bounds<Pixels>| state::SavedBounds {
+            x: b.origin.x.into(),
+            y: b.origin.y.into(),
+            width: b.size.width.into(),
+            height: b.size.height.into(),
+        };
+        let (rect, fullscreen) = match window.window_bounds() {
+            gpui::WindowBounds::Windowed(b) | gpui::WindowBounds::Maximized(b) => (b, false),
+            gpui::WindowBounds::Fullscreen(b) => (b, true),
+        };
+        Some(state::SavedWindow {
+            roots: self.roots.clone(),
+            workspace: self.workspace_file.clone(),
+            bounds: Some(bounds(rect)),
+            fullscreen,
+        })
+    }
+
+    // the key this window's session is stored under
+    fn session_key(&self) -> Option<PathBuf> {
+        roots::session_key(&self.roots, self.workspace_file.as_deref())
+    }
+
+    // the single folder case, as `neu dir` and the open dialog use it
     pub fn set_root(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
-        if self.folder.as_deref() == Some(folder.as_path()) {
+        self.set_roots(WindowTarget::folder(folder), window, cx);
+    }
+
+    // makes these folders the window's workspace and rebuilds everything that follows them
+    pub fn set_roots(&mut self, target: WindowTarget, window: &mut Window, cx: &mut Context<Self>) {
+        let roots = roots::dedup(target.roots);
+        if roots == self.roots && target.workspace_file == self.workspace_file {
             return;
+        }
+        let changed_workspace = target.workspace_file != self.workspace_file;
+        self.roots = roots.clone();
+        self.workspace_file = target.workspace_file;
+        if changed_workspace {
+            self.settings = target.settings;
+            if window.is_window_active() {
+                reload::set_overrides(self.settings.clone(), cx);
+            }
         }
         let saved = state::current(cx);
         let width = self.sidebar_width;
-        let panel = cx.new(|cx| FilesPanel::new(folder.clone(), saved.hide_ignored, width, cx));
-        let subscription = cx.subscribe_in(&panel, window, Self::on_files_event);
-        self.panel = Some(panel);
-        self._panel_subscription = Some(subscription);
-        self.set_git(folder.clone(), window, cx);
-        self.index = Some(cx.new(|cx| FileIndexModel::new(folder.clone(), cx)));
-        let search = cx.new(|cx| SearchPanel::new(folder.clone(), width, cx));
-        self._search_subscription = Some(cx.subscribe_in(&search, window, Self::on_search_event));
-        self.search = Some(search);
         self.overlay = None;
-        self.folder = Some(folder.clone());
-        self.setup_runner(&folder, window, cx);
+        self.picker = None;
+        if roots.is_empty() {
+            self.panel = None;
+            self._panel_subscription = None;
+            self.search = None;
+            self._search_subscription = None;
+            self.indexes.clear();
+            self.git_panel = None;
+            self.gits.clear();
+            self._git_subscriptions.clear();
+        } else {
+            match &self.panel {
+                Some(panel) => panel.update(cx, |panel, cx| panel.set_roots(roots.clone(), cx)),
+                None => {
+                    let panel =
+                        cx.new(|cx| FilesPanel::new(roots.clone(), saved.hide_ignored, width, cx));
+                    self._panel_subscription =
+                        Some(cx.subscribe_in(&panel, window, Self::on_files_event));
+                    self.panel = Some(panel);
+                }
+            }
+            self.set_gits(window, cx);
+            self.set_indexes(cx);
+            match &self.search {
+                Some(search) => search.update(cx, |search, cx| search.set_roots(roots.clone(), cx)),
+                None => {
+                    let search = cx.new(|cx| SearchPanel::new(roots.clone(), width, cx));
+                    self._search_subscription =
+                        Some(cx.subscribe_in(&search, window, Self::on_search_event));
+                    self.search = Some(search);
+                }
+            }
+        }
+        self.setup_runner(window, cx);
         self.workspace
-            .update(cx, |ws, cx| ws.set_has_root(true, cx));
+            .update(cx, |ws, cx| ws.set_has_root(!roots.is_empty(), cx));
+        let owner = cx.entity_id();
         if let Some(store) = &self.lsp {
-            let root = folder.clone();
-            store.update(cx, |store, cx| store.set_root(root, cx));
+            store.update(cx, |store, cx| store.set_roots(owner, roots.clone(), cx));
         }
         self.followed = None;
-        state::update(cx, |state| state.last_root = Some(folder.clone()));
-        self.restore_session(&folder, window, cx);
+        self.remember_recent(cx);
+        self.restore_session(window, cx);
         self.follow_active_file(cx);
+        self.rebuild_tints(cx);
+        let title = self.title(cx);
+        window.set_window_title(&title);
+        cx.defer(windows::refresh_menu);
         cx.notify();
     }
 
-    // a model, a panel and the event wiring for the repository around the root
-    fn set_git(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let model = cx.new(|cx| GitModel::new(folder, cx));
+    // folders and the workspace file go to the front of the recent list
+    fn remember_recent(&self, cx: &mut Context<Self>) {
+        let mut entries: Vec<PathBuf> = match &self.workspace_file {
+            Some(file) => vec![file.clone()],
+            None => self.roots.clone(),
+        };
+        entries.reverse();
+        state::update(cx, |state| {
+            for entry in entries {
+                state::push_recent(&mut state.recent_workspaces, entry);
+            }
+        });
+    }
+
+    pub fn add_roots(
+        &mut self,
+        folders: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut roots = self.roots.clone();
+        let mut added = false;
+        for folder in folders {
+            if folder.is_dir() {
+                added |= roots::add(&mut roots, &folder);
+            }
+        }
+        if added {
+            self.change_roots(roots, window, cx);
+        }
+    }
+
+    pub fn remove_root(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let mut roots = self.roots.clone();
+        if roots::remove(&mut roots, folder) {
+            self.change_roots(roots, window, cx);
+        }
+    }
+
+    // a root list edited by the user: a window with a workspace file keeps it in sync
+    fn change_roots(&mut self, roots: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_session_now(cx);
+        let target = WindowTarget {
+            roots,
+            workspace_file: self.workspace_file.clone(),
+            settings: self.settings.clone(),
+        };
+        self.set_roots(target, window, cx);
+        if let Some(file) = self.workspace_file.clone()
+            && let Err(err) = self.write_workspace_file(&file)
+        {
+            self.notice(err, true, cx);
+        }
+    }
+
+    fn write_workspace_file(&self, file: &Path) -> Result<(), String> {
+        let base = file.parent().unwrap_or(Path::new("/"));
+        let content = roots::WorkspaceFile {
+            folders: self.roots.clone(),
+            settings: self.settings.clone(),
+        };
+        std::fs::write(file, roots::serialize(&content, base))
+            .map_err(|err| format!("Cannot write {}: {err}", file.display()))
+    }
+
+    // keeps one git model per repository: roots of one repository share it
+    fn set_gits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut old = std::mem::take(&mut self.gits);
         let active = window.is_window_active();
-        model.update(cx, |m, _| m.window_active = active);
-        let panel = cx.new(|cx| GitPanel::new(model.clone(), cx));
-        self._git_subscriptions = vec![
-            cx.subscribe_in(&panel, window, Self::on_git_panel_event),
-            cx.subscribe(&model, |_, _, event: &GitEvent, cx| match event {
-                // open editors compare themselves against the new index
-                GitEvent::Changed => editor::git_changed(cx),
-            }),
-            cx.observe(&model, |_, _, cx| cx.notify()),
-        ];
-        self.git = Some(model);
-        self.git_panel = Some(panel);
+        for root in self.roots.clone() {
+            let key = git::find_repo_root(&root).unwrap_or_else(|| root.clone());
+            if self.gits.iter().any(|(k, _)| *k == key) {
+                continue;
+            }
+            match old.iter().position(|(k, _)| *k == key) {
+                Some(ix) => self.gits.push(old.remove(ix)),
+                None => {
+                    let model = cx.new(|cx| GitModel::new(root.clone(), cx));
+                    model.update(cx, |m, _| m.window_active = active);
+                    self.gits.push((key, model));
+                }
+            }
+        }
+        let models: Vec<Entity<GitModel>> = self.gits.iter().map(|(_, m)| m.clone()).collect();
+        match &self.git_panel {
+            Some(panel) => panel.update(cx, |panel, cx| panel.set_models(models.clone(), cx)),
+            None => {
+                let panel = cx.new(|cx| GitPanel::new(models.clone(), cx));
+                self._git_panel_subscription =
+                    Some(cx.subscribe_in(&panel, window, Self::on_git_panel_event));
+                self.git_panel = Some(panel);
+            }
+        }
+        self._git_subscriptions = models
+            .iter()
+            .flat_map(|model| {
+                [
+                    cx.subscribe(model, |_, _, event: &GitEvent, cx| match event {
+                        // open editors compare themselves against the new index
+                        GitEvent::Changed => editor::git_changed(cx),
+                    }),
+                    cx.observe(model, |this, _, cx| {
+                        this.update_branches(cx);
+                        cx.notify();
+                    }),
+                ]
+            })
+            .collect();
         self.picker = None;
+        self.update_branches(cx);
+    }
+
+    // the branch pill of each root in the tree
+    fn update_branches(&self, cx: &mut Context<Self>) {
+        let Some(panel) = &self.panel else { return };
+        let branches: Vec<(PathBuf, Option<String>)> = self
+            .roots
+            .iter()
+            .map(|root| {
+                let branch = self
+                    .git_for_path(root, cx)
+                    .and_then(|git| git.read(cx).head.branch.clone());
+                (root.clone(), branch)
+            })
+            .collect();
+        panel.update(cx, |panel, cx| panel.set_branches(&branches, cx));
+    }
+
+    fn set_indexes(&mut self, cx: &mut Context<Self>) {
+        let mut old = std::mem::take(&mut self.indexes);
+        for root in self.roots.clone() {
+            match old.iter().position(|i| i.read(cx).root() == root) {
+                Some(ix) => self.indexes.push(old.remove(ix)),
+                None => self
+                    .indexes
+                    .push(cx.new(|cx| FileIndexModel::new(root.clone(), cx))),
+            }
+        }
+    }
+
+    // the model of the repository holding the path
+    fn git_for_path(&self, path: &Path, cx: &gpui::App) -> Option<Entity<GitModel>> {
+        self.gits
+            .iter()
+            .filter(|(key, _)| path.starts_with(key))
+            .max_by_key(|(key, _)| key.components().count())
+            .map(|(_, model)| model.clone())
+            .or_else(|| {
+                self.gits
+                    .iter()
+                    .map(|(_, m)| m)
+                    .find(|m| m.read(cx).workdir().is_some_and(|w| path.starts_with(w)))
+                    .cloned()
+            })
+    }
+
+    // the repository of the focused file for the status bar, else the active one
+    fn status_git(&self, cx: &gpui::App) -> Option<Entity<GitModel>> {
+        self.workspace
+            .read(cx)
+            .file_item(cx)
+            .and_then(|i| i.path(cx))
+            .and_then(|path| self.git_for_path(&path, cx))
+            .filter(|m| m.read(cx).is_repo())
+            .or_else(|| self.active_git(cx))
+    }
+
+    // the repository the panel, branch picker and history act on
+    fn active_git(&self, cx: &gpui::App) -> Option<Entity<GitModel>> {
+        self.git_panel
+            .as_ref()
+            .and_then(|panel| panel.read(cx).model().cloned())
+            .filter(|m| m.read(cx).is_repo())
+            .or_else(|| {
+                self.gits
+                    .iter()
+                    .map(|(_, m)| m)
+                    .find(|m| m.read(cx).is_repo())
+                    .cloned()
+            })
     }
 
     fn on_git_panel_event(
@@ -321,7 +589,7 @@ impl Root {
         {
             return;
         }
-        let Some(model) = self.git.clone() else {
+        let Some(model) = self.git_for_path(&path, cx).or_else(|| self.active_git(cx)) else {
             return;
         };
         let view = cx.new(|cx| DiffView::new(model, path, mode, cx));
@@ -332,8 +600,12 @@ impl Root {
 
     // the history of the repository, or of one file (absolute path)
     fn open_history(&mut self, file: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(workdir) = self
-            .git
+        let model = file
+            .as_deref()
+            .and_then(|f| self.git_for_path(f, cx))
+            .filter(|m| m.read(cx).is_repo())
+            .or_else(|| self.active_git(cx));
+        let Some(workdir) = model
             .as_ref()
             .and_then(|m| m.read(cx).workdir().map(Path::to_path_buf))
         else {
@@ -344,14 +616,14 @@ impl Root {
                 .ok()
                 .map(|p| p.to_string_lossy().into_owned())
         });
-        let key = HistoryView::key(rel.as_deref());
+        let key = HistoryView::key(&workdir, rel.as_deref());
         if self
             .workspace
             .update(cx, |ws, cx| ws.focus_key(&key, window, cx))
         {
             return;
         }
-        if let Some(view) = self.history_view(rel, window, cx) {
+        if let Some(view) = model.and_then(|m| self.history_view(m, rel, window, cx)) {
             self.workspace.update(cx, |ws, cx| {
                 ws.open_item(Box::new(view), Open::Tab, true, window, cx)
             });
@@ -361,15 +633,19 @@ impl Root {
     // a history view wired to open diffs, `rel` is the file relative to the repository
     fn history_view(
         &mut self,
+        model: Entity<GitModel>,
         rel: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<HistoryView>> {
-        let model = self.git.clone()?;
         // a session restore comes before the model has read the repository
         let workdir = match model.read(cx).workdir() {
             Some(workdir) => workdir.to_path_buf(),
-            None => git::find_repo_root(self.folder.as_deref()?)?,
+            None => self
+                .gits
+                .iter()
+                .find(|(_, m)| *m == model)
+                .map(|(key, _)| key.clone())?,
         };
         let root = workdir.clone();
         let view = cx.new(|cx| HistoryView::new(model, workdir, rel, cx));
@@ -418,7 +694,7 @@ impl Root {
             cx.notify();
             return;
         }
-        let Some(model) = self.git.clone() else {
+        let Some(model) = self.active_git(cx) else {
             return;
         };
         let picker = cx.new(|cx| BranchPicker::new(model, window, cx));
@@ -455,17 +731,21 @@ impl Root {
                 self.new_terminal(Some(dir.clone()), Some(Axis::Horizontal), window, cx)
             }
             FilesEvent::GitChanged => {
-                if let Some(git) = &self.git {
+                for (_, git) in &self.gits {
                     git.update(cx, |git, cx| git.refresh(cx));
                 }
             }
+            FilesEvent::AddFolder => self.add_folder_dialog(window, cx),
+            FilesEvent::AddRoots(folders) => self.add_roots(folders.clone(), window, cx),
+            FilesEvent::RemoveRoot(folder) => self.remove_root(folder, window, cx),
+            FilesEvent::RootsReordered(order) => self.change_roots(order.clone(), window, cx),
             FilesEvent::History(path) => self.open_history(Some(path.clone()), window, cx),
             FilesEvent::PathsChanged(paths) => {
                 self.paths_changed_for_tasks(paths, cx);
                 if let Some(store) = &self.lsp {
                     store.update(cx, |store, _| store.paths_changed(paths));
                 }
-                if let Some(index) = &self.index {
+                for index in &self.indexes {
                     index.update(cx, |index, cx| index.paths_changed(paths, cx));
                 }
             }
@@ -572,6 +852,9 @@ impl Root {
             state::push_recent(&mut self.recent_files, path.clone());
             let recent = self.recent_files.clone();
             state::update(cx, |state| state.recent_files = recent);
+        }
+        if let (Some(path), Some(panel)) = (&active, &self.git_panel) {
+            panel.update(cx, |panel, cx| panel.set_active_path(path, cx));
         }
         let follow = cx
             .try_global::<Config>()
@@ -754,7 +1037,7 @@ impl Root {
     }
 
     fn session_enabled(&self, cx: &gpui::App) -> bool {
-        self.folder.is_some()
+        !self.roots.is_empty()
             && cx
                 .try_global::<Config>()
                 .is_none_or(|config| config.restore_session)
@@ -783,22 +1066,22 @@ impl Root {
 
     pub fn save_session_now(&mut self, cx: &mut Context<Self>) {
         self.session_task = None;
-        let Some(folder) = self.folder.clone().filter(|_| self.session_enabled(cx)) else {
+        let Some(key) = self.session_key().filter(|_| self.session_enabled(cx)) else {
             return;
         };
         let session = self.current_session(cx);
         if self.last_session.as_ref() != Some(&session) {
-            session::save(&folder, &session);
+            session::save(&key, &session);
             self.last_session = Some(session);
         }
     }
 
-    // brings back the panes and tabs saved for this folder into a blank window
-    fn restore_session(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    // brings back the panes and tabs saved for this workspace into a blank window
+    fn restore_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.session_enabled(cx) || !self.workspace.read(cx).is_blank() {
             return;
         }
-        let Some(saved) = session::load(folder) else {
+        let Some(saved) = self.session_key().and_then(|key| session::load(&key)) else {
             return;
         };
         self.sidebar_visible = saved.sidebar_visible;
@@ -852,13 +1135,20 @@ impl Root {
             }
             SavedItem::Diff { path, mode } => {
                 let mode = DiffView::mode_from_text(mode)?;
-                let model = self.git.clone()?;
+                let model = self
+                    .git_for_path(path, cx)
+                    .or_else(|| self.gits.first().map(|(_, m)| m.clone()))?;
                 let path = path.clone();
                 let view = cx.new(|cx| DiffView::new(model, path, mode, cx));
                 Some(Box::new(view))
             }
-            SavedItem::History { file } => {
-                let view = self.history_view(file.clone(), window, cx)?;
+            SavedItem::History { file, repo } => {
+                let model = repo
+                    .as_ref()
+                    .and_then(|r| self.gits.iter().find(|(key, _)| key == r))
+                    .map(|(_, m)| m.clone())
+                    .or_else(|| self.gits.first().map(|(_, m)| m.clone()))?;
+                let view = self.history_view(model, file.clone(), window, cx)?;
                 Some(Box::new(view))
             }
         }
@@ -940,7 +1230,7 @@ impl Root {
     fn rebuild_tints(&mut self, cx: &mut Context<Self>) {
         let Some(store) = &self.lsp else { return };
         let theme = cx.global::<Theme>().clone();
-        let map = editor::severity_by_path(store.read(cx), self.folder.as_deref());
+        let map = editor::severity_by_path(store.read(cx), &self.roots);
         let tints = map
             .into_iter()
             .filter_map(|(path, severity)| {
@@ -1010,17 +1300,14 @@ impl Root {
         let Some(store) = self.lsp.clone() else {
             return;
         };
-        let folder = self.folder.clone();
+        let roots = self.roots.clone();
         let from = self.current_target(cx);
         let items: Vec<PickerItem> = store
             .read(cx)
             .all_diagnostics()
             .into_iter()
             .map(|(path, diag)| {
-                let rel = match folder.as_deref().and_then(|r| path.strip_prefix(r).ok()) {
-                    Some(rel) => rel.display().to_string(),
-                    None => path.display().to_string(),
-                };
+                let rel = editor::relative_to(&roots, &path);
                 let line = diag.range.start.line as usize + 1;
                 let col = diag.range.start.character as usize + 1;
                 let target = Target {
@@ -1120,14 +1407,15 @@ impl Root {
     }
 
     fn find_files(&mut self, _: &FindFiles, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.index.clone() else {
+        if self.indexes.is_empty() {
             return;
-        };
+        }
         let Some(restore) = self.begin_overlay(OverlayKind::Finder, window, cx) else {
             return;
         };
         let recent = self.recent_files.clone();
-        let finder = cx.new(|cx| Finder::new(index, recent, window, cx));
+        let indexes = self.indexes.clone();
+        let finder = cx.new(|cx| Finder::new(indexes, recent, window, cx));
         let subscription = cx.subscribe_in(
             &finder,
             window,
@@ -1317,9 +1605,10 @@ impl Root {
         cx.notify();
     }
 
+    // a folder replaces the workspace of this window, a workspace file opens its folders
     fn open_folder(&mut self, _: &OpenFolder, window: &mut Window, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
+            files: true,
             directories: true,
             multiple: false,
             prompt: None,
@@ -1328,11 +1617,202 @@ impl Root {
             if let Ok(Ok(Some(paths))) = picked.await
                 && let Some(path) = paths.into_iter().next()
             {
-                this.update_in(cx, |this, window, cx| this.set_root(path, window, cx))
+                this.update_in(cx, |this, window, cx| {
+                    this.open_path_as_workspace(path, window, cx)
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    // a folder or a workspace file becomes what this window shows, any other file just opens
+    pub fn open_path_as_workspace(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if roots::is_workspace_file(&path) {
+            match WindowTarget::from_workspace_file(&path) {
+                Ok(target) => self.set_roots(target, window, cx),
+                Err(err) => self.notice(err, true, cx),
+            }
+        } else if path.is_dir() {
+            self.set_root(path, window, cx);
+        } else {
+            self.open_path(&path, Open::Tab, None, true, window, cx);
+        }
+    }
+
+    fn add_folder_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                this.update_in(cx, |this, window, cx| this.add_roots(paths, window, cx))
                     .ok();
             }
         })
         .detach();
+    }
+
+    fn add_folder(
+        &mut self,
+        _: &AddFolderToWorkspace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.add_folder_dialog(window, cx);
+    }
+
+    // a picker of the roots, the chosen one leaves the workspace
+    fn remove_folder(
+        &mut self,
+        _: &RemoveFolderFromWorkspace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.roots.is_empty() {
+            self.notice("This window has no folders", false, cx);
+            return;
+        }
+        let this = cx.weak_entity();
+        let items = self
+            .roots
+            .iter()
+            .map(|root| {
+                let target = root.clone();
+                PickerItem {
+                    label: roots::folder_name(root),
+                    detail: Some(root.display().to_string()),
+                    hint: None,
+                    accept: runner::later(window, this.clone(), move |this, window, cx| {
+                        this.remove_root(&target, window, cx)
+                    }),
+                }
+            })
+            .collect();
+        let spec = PickerSpec {
+            placeholder: "Remove folder from workspace".into(),
+            source: PickerSource::Static(items),
+        };
+        self.show_list_picker(spec, window, cx);
+    }
+
+    // `name.neutronium-workspace` next to the first folder, chosen in the save dialog
+    fn save_workspace_as(
+        &mut self,
+        _: &SaveWorkspaceAs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.roots.is_empty() {
+            self.notice("Open a folder first", false, cx);
+            return;
+        }
+        let start = self
+            .workspace_file
+            .as_deref()
+            .and_then(Path::parent)
+            .or_else(|| self.roots.first().and_then(|r| r.parent()))
+            .unwrap_or(Path::new("/"))
+            .to_path_buf();
+        let suggested = format!("{}.{}", self.title(cx), roots::EXTENSION);
+        let picked = cx.prompt_for_new_path(&start, Some(&suggested));
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(path))) = picked.await {
+                this.update_in(cx, |this, window, cx| {
+                    this.finish_save_workspace(path, window, cx)
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn finish_save_workspace(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = if roots::is_workspace_file(&path) {
+            path
+        } else {
+            let mut name = path.into_os_string();
+            name.push(format!(".{}", roots::EXTENSION));
+            PathBuf::from(name)
+        };
+        if let Err(err) = self.write_workspace_file(&path) {
+            self.notice(err, true, cx);
+            return;
+        }
+        // the session follows the window to its new key
+        let target = WindowTarget {
+            roots: self.roots.clone(),
+            workspace_file: Some(roots::canonical(&path)),
+            settings: self.settings.clone(),
+        };
+        self.last_session = None;
+        self.set_roots(target, window, cx);
+        self.save_session_now(cx);
+    }
+
+    // recent folders and workspace files, the pick opens in a window of its own
+    fn open_recent(&mut self, _: &OpenRecent, window: &mut Window, cx: &mut Context<Self>) {
+        let recent = state::current(cx).recent_workspaces;
+        let items: Vec<PickerItem> = recent
+            .into_iter()
+            .filter(|p| p.exists())
+            .map(|path| {
+                let kind = if roots::is_workspace_file(&path) {
+                    "workspace"
+                } else {
+                    "folder"
+                };
+                let name = path
+                    .file_stem()
+                    .filter(|_| roots::is_workspace_file(&path))
+                    .map_or_else(
+                        || roots::folder_name(&path),
+                        |s| s.to_string_lossy().into_owned(),
+                    );
+                PickerItem {
+                    label: name,
+                    detail: Some(path.display().to_string()),
+                    hint: Some(kind.to_string()),
+                    accept: Rc::new(move |cx: &mut gpui::App| {
+                        let path = path.clone();
+                        cx.defer(move |cx| crate::open_path_in_window(&path, cx));
+                    }),
+                }
+            })
+            .collect();
+        if items.is_empty() {
+            self.notice("No recent folders yet", false, cx);
+            return;
+        }
+        let spec = PickerSpec {
+            placeholder: "Open recent".into(),
+            source: PickerSource::Static(items),
+        };
+        self.show_list_picker(spec, window, cx);
+    }
+
+    // closes this window, asking about unsaved files first
+    fn close_window(&mut self, _: &CloseWindow, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_session_now(cx);
+        let close = self
+            .workspace
+            .update(cx, |ws, cx| ws.request_window_close(window, cx));
+        if close {
+            window.remove_window();
+        }
     }
 
     fn toggle_sidebar_position(
@@ -1466,16 +1946,27 @@ impl Root {
             mode,
             origin,
             wait,
+            add,
         } = message.request;
         window.activate_window();
         cx.activate(true);
-        let dir = paths.iter().find(|p| Path::new(&p.path).is_dir());
-        if let Some(dir) = dir {
-            self.set_root(PathBuf::from(&dir.path), window, cx);
-        } else if self.folder.is_none()
-            && let Some(root) = paths
-                .first()
-                .and_then(|p| state::root_for_file(Path::new(&p.path)))
+        let dirs: Vec<PathBuf> = paths
+            .iter()
+            .map(|p| PathBuf::from(&p.path))
+            .filter(|p| p.is_dir())
+            .collect();
+        if add {
+            if dirs.is_empty() {
+                let _ = message.reply.send(Response::error("--add needs a folder"));
+                return;
+            }
+            self.add_roots(dirs, window, cx);
+        } else if self.roots.is_empty()
+            && let Some(root) = dirs.first().cloned().or_else(|| {
+                paths
+                    .first()
+                    .and_then(|p| state::root_for_file(Path::new(&p.path)))
+            })
         {
             self.set_root(root, window, cx);
         }
@@ -1546,7 +2037,16 @@ impl Root {
                     .active_item()
                     .and_then(|item| item.working_dir(cx))
             })
-            .or_else(|| self.folder.clone());
+            .or_else(|| {
+                let active = self
+                    .workspace
+                    .read(cx)
+                    .active_item()
+                    .and_then(|i| i.path(cx));
+                active
+                    .and_then(|p| roots::root_for(&self.roots, &p).map(Path::to_path_buf))
+                    .or_else(|| self.roots.first().cloned())
+            });
         let Some(terminal) = self.spawn_terminal(cwd, window, cx) else {
             return;
         };
@@ -1584,21 +2084,9 @@ impl Root {
     }
 
     fn titlebar(&self, theme: &Theme, cx: &Context<Self>) -> impl IntoElement {
-        let title = self
-            .folder
-            .as_ref()
-            .and_then(|f| f.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .or_else(|| {
-                self.workspace
-                    .read(cx)
-                    .active_item()
-                    .map(|item| item.title(cx).to_string())
-            })
-            .unwrap_or_else(|| "Neutronium".into());
+        let title = self.title(cx);
         let branch = self
-            .git
-            .as_ref()
+            .active_git(cx)
             .and_then(|git| git.read(cx).head.branch.clone());
         div()
             .flex_none()
@@ -1710,10 +2198,14 @@ impl Root {
     }
 
     fn sidebar_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let changes = self.git.as_ref().map_or(0, |g| {
-            let sections = &g.read(cx).sections;
-            sections.staged.len() + sections.changes.len() + sections.conflicts.len()
-        });
+        let changes: usize = self
+            .gits
+            .iter()
+            .map(|(_, g)| {
+                let sections = &g.read(cx).sections;
+                sections.staged.len() + sections.changes.len() + sections.conflicts.len()
+            })
+            .sum();
         let tab = |id: &'static str,
                    icon: &'static str,
                    which: SidebarTab,
@@ -1827,7 +2319,8 @@ impl Root {
         theme: &Theme,
         cx: &Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let model = self.git.as_ref()?.read(cx);
+        let model = self.status_git(cx)?;
+        let model = model.read(cx);
         if !model.is_repo() {
             return None;
         }
@@ -1879,7 +2372,7 @@ impl Root {
                         .cursor_pointer()
                         .hover(|s| s.bg(theme.hover))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(git) = &this.git {
+                            if let Some(git) = this.status_git(cx) {
                                 git.update(cx, |git, cx| git.sync(cx));
                             }
                         }))
@@ -2040,7 +2533,10 @@ impl Root {
     }
 
     fn notice_bar(&self, theme: &Theme, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let notice = self.git.as_ref()?.read(cx).notice.clone()?;
+        let notice = self
+            .gits
+            .iter()
+            .find_map(|(_, g)| g.read(cx).notice.clone())?;
         Some(
             div()
                 .flex_none()
@@ -2074,7 +2570,7 @@ impl Root {
                         .text_color(theme.muted_fg)
                         .hover(|s| s.text_color(theme.fg))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(git) = &this.git {
+                            for (_, git) in &this.gits {
                                 git.update(cx, |git, cx| git.dismiss_notice(cx));
                             }
                         }))
@@ -2233,6 +2729,11 @@ impl Render for Root {
             .map(theme::fonts::inherit_symbols)
             .on_action(cx.listener(Self::open_dialog))
             .on_action(cx.listener(Self::open_folder))
+            .on_action(cx.listener(Self::add_folder))
+            .on_action(cx.listener(Self::remove_folder))
+            .on_action(cx.listener(Self::save_workspace_as))
+            .on_action(cx.listener(Self::open_recent))
+            .on_action(cx.listener(Self::close_window))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_sidebar_position))
             .on_action(cx.listener(Self::focus_files))
@@ -2361,7 +2862,13 @@ mod tests {
         let factory: ItemFactory = Rc::new(|_, cx| Box::new(Editor::empty(cx)));
         let root_dir = dir.clone();
         let (root, vcx) = cx.add_window_view(|window, cx| {
-            Root::new(Some(root_dir), Vec::new(), factory, window, cx)
+            Root::new(
+                WindowTarget::folder(root_dir),
+                Vec::new(),
+                factory,
+                window,
+                cx,
+            )
         });
         let ws = root.read_with(vcx, |r, _| r.workspace.clone());
         let titles = |vcx: &mut gpui::VisualTestContext, pane: PaneId| {
@@ -2456,12 +2963,14 @@ mod tests {
         let mut second = cx.clone();
         let root_dir = dir.clone();
         let make = factory.clone();
-        let (rooted, vcx) = cx
-            .add_window_view(|window, cx| Root::new(Some(root_dir), Vec::new(), make, window, cx));
+        let (rooted, vcx) = cx.add_window_view(|window, cx| {
+            Root::new(WindowTarget::folder(root_dir), Vec::new(), make, window, cx)
+        });
         let make = factory.clone();
-        let (bare, bcx) =
-            second.add_window_view(|window, cx| Root::new(None, Vec::new(), make, window, cx));
-        assert!(bare.read_with(bcx, |r, cx| r.folder().is_none() && !r.session_enabled(cx)));
+        let (bare, bcx) = second.add_window_view(|window, cx| {
+            Root::new(WindowTarget::default(), Vec::new(), make, window, cx)
+        });
+        assert!(bare.read_with(bcx, |r, cx| r.roots().is_empty() && !r.session_enabled(cx)));
 
         // a terminal in the rooted window gives `neu` an origin to route by
         rooted.update_in(vcx, |r, w, cx| {
@@ -2482,6 +2991,7 @@ mod tests {
                 mode: Mode::Tab,
                 origin: Some(origin.to_string()),
                 wait: false,
+                add: false,
             },
             reply,
         };
@@ -2527,7 +3037,7 @@ mod tests {
         let root_dir = dir.clone();
         let make = factory.clone();
         let (root, vcx) = cx.add_window_view(move |window, cx| {
-            Root::new(Some(root_dir), Vec::new(), make, window, cx)
+            Root::new(WindowTarget::folder(root_dir), Vec::new(), make, window, cx)
         });
         let ws = root.read_with(vcx, |r, _| r.workspace.clone());
         let at = |line, col| Some((line, col, 0));
@@ -2546,7 +3056,13 @@ mod tests {
         // the same root in a fresh window: gone.rs is skipped, the rest is back
         let root_dir = dir.clone();
         let (again, vcx) = cx.add_window_view(move |window, cx| {
-            Root::new(Some(root_dir), Vec::new(), factory, window, cx)
+            Root::new(
+                WindowTarget::folder(root_dir),
+                Vec::new(),
+                factory,
+                window,
+                cx,
+            )
         });
         let ws = again.read_with(vcx, |r, _| r.workspace.clone());
         let panes = ws.read_with(vcx, |ws, _| ws.pane_ids());
@@ -2577,7 +3093,13 @@ mod tests {
         let root_dir = dir.clone();
         let factory: ItemFactory = Rc::new(|_, cx| Box::new(Editor::empty(cx)));
         let (off, vcx) = cx.add_window_view(move |window, cx| {
-            Root::new(Some(root_dir), Vec::new(), factory, window, cx)
+            Root::new(
+                WindowTarget::folder(root_dir),
+                Vec::new(),
+                factory,
+                window,
+                cx,
+            )
         });
         let ws = off.read_with(vcx, |r, _| r.workspace.clone());
         assert_eq!(ws.read_with(vcx, |ws, _| ws.pane_ids().len()), 1);
@@ -2611,7 +3133,13 @@ mod tests {
         });
         let factory: ItemFactory = Rc::new(|_, cx| Box::new(Editor::empty(cx)));
         let (root, vcx) = cx.add_window_view(move |window, cx| {
-            Root::new(Some(dir.clone()), Vec::new(), factory, window, cx)
+            Root::new(
+                WindowTarget::folder(dir.clone()),
+                Vec::new(),
+                factory,
+                window,
+                cx,
+            )
         });
         let bg = |vcx: &mut gpui::VisualTestContext| vcx.update(|_, cx| cx.global::<Theme>().bg);
         let mocha = bg(vcx);
@@ -2644,5 +3172,283 @@ mod tests {
                 .parent()
                 .unwrap(),
         );
+    }
+
+    use crate::state::State;
+    use gpui::WindowHandle;
+
+    fn init_app(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            cx.set_global(Config::default());
+            editor::init(cx);
+            files::init(cx);
+            git_ui::init(cx);
+            search_ui::init(cx);
+            terminal::init(cx);
+        });
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("neu-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("home")).unwrap();
+        fs::canonicalize(&dir).unwrap()
+    }
+
+    fn make_dirs(base: &Path, names: &[&str]) -> Vec<PathBuf> {
+        names
+            .iter()
+            .map(|name| {
+                let dir = base.join(name);
+                fs::create_dir_all(&dir).unwrap();
+                fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap();
+                fs::canonicalize(&dir).unwrap()
+            })
+            .collect()
+    }
+
+    // folders come and go, a workspace file keeps them and the session follows the file
+    #[gpui::test]
+    async fn a_window_with_two_roots_and_a_workspace_file(cx: &mut TestAppContext) {
+        let _guard = reload::HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base = scratch("multi-root");
+        let dirs = make_dirs(&base, &["app", "lib", "extra"]);
+        unsafe { std::env::set_var("HOME", base.join("home")) };
+        init_app(cx);
+        let factory: ItemFactory = Rc::new(|_, cx| Box::new(Editor::empty(cx)));
+        let target = WindowTarget::folders(vec![dirs[0].clone(), dirs[1].clone()]);
+        let (root, vcx) = cx
+            .add_window_view(move |window, cx| Root::new(target, Vec::new(), factory, window, cx));
+        assert_eq!(root.read_with(vcx, |r, cx| r.title(cx)), "app + 1");
+        assert_eq!(
+            root.read_with(vcx, |r, cx| r.indexes.len()
+                + r.gits.len()
+                + usize::from(
+                    r.panel.is_some() && r.search.is_some() && r.session_enabled(cx)
+                )),
+            5
+        );
+        assert_eq!(
+            root.read_with(vcx, |r, _| r.session_key()),
+            roots::session_key(&dirs[..2], None)
+        );
+
+        // adding a duplicate does nothing, a third folder joins everything
+        root.update_in(vcx, |r, w, cx| {
+            r.add_roots(vec![dirs[1].clone(), dirs[2].clone()], w, cx)
+        });
+        assert_eq!(root.read_with(vcx, |r, _| r.roots().to_vec()), dirs);
+        assert_eq!(
+            root.read_with(vcx, |r, cx| r.panel.as_ref().unwrap().read(cx).roots()),
+            dirs
+        );
+        assert_eq!(root.read_with(vcx, |r, _| r.indexes.len()), 3);
+
+        // the workspace file stores the roots and takes the name of the window
+        let file = base.join("team.neutronium-workspace");
+        root.update_in(vcx, |r, w, cx| r.finish_save_workspace(file.clone(), w, cx));
+        let file = roots::canonical(&file);
+        assert_eq!(root.read_with(vcx, |r, cx| r.title(cx)), "team");
+        assert_eq!(
+            root.read_with(vcx, |r, _| r.workspace_file().map(Path::to_path_buf)),
+            Some(file.clone())
+        );
+        let parsed = WindowTarget::from_workspace_file(&file).unwrap();
+        assert_eq!(parsed.roots, dirs);
+
+        // removing a folder rewrites the file
+        root.update_in(vcx, |r, w, cx| r.remove_root(&dirs[2], w, cx));
+        let parsed = WindowTarget::from_workspace_file(&file).unwrap();
+        assert_eq!(parsed.roots, dirs[..2]);
+        assert_eq!(root.read_with(vcx, |r, _| r.indexes.len()), 2);
+
+        // a window opened from the file shows the same roots and keys its session on the file
+        let factory: ItemFactory = Rc::new(|_, cx| Box::new(Editor::empty(cx)));
+        let (again, vcx2) = cx
+            .add_window_view(move |window, cx| Root::new(parsed, Vec::new(), factory, window, cx));
+        assert_eq!(again.read_with(vcx2, |r, _| r.roots().to_vec()), dirs[..2]);
+        assert_eq!(
+            again.read_with(vcx2, |r, _| r.session_key()),
+            Some(PathBuf::from(format!("workspace:{}", file.display())))
+        );
+        // files of either root open and the active repository follows
+        again.update_in(vcx2, |r, w, cx| {
+            r.open_path(&dirs[1].join("main.rs"), Open::Tab, None, true, w, cx)
+        });
+        // the recent list remembers the workspace file
+        assert!(cx.update(|cx| state::current(cx).recent_workspaces.contains(&file)));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // two windows are saved, closed and brought back with their panes
+    #[gpui::test]
+    async fn two_windows_are_restored_with_their_sessions(cx: &mut TestAppContext) {
+        let _guard = reload::HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base = scratch("restore-two");
+        let dirs = make_dirs(&base, &["one", "two", "three"]);
+        unsafe { std::env::set_var("HOME", base.join("home")) };
+        init_app(cx);
+        cx.update(|cx| cx.set_global(State::default()));
+        let factory: ItemFactory = Rc::new(|_, cx| Box::new(Editor::empty(cx)));
+        let (first, second) = cx.update(|cx| {
+            let first = crate::open_window(
+                cx,
+                WindowTarget::folder(dirs[0].clone()),
+                Vec::new(),
+                None,
+                factory.clone(),
+            );
+            let second = crate::open_window(
+                cx,
+                WindowTarget::folders(vec![dirs[1].clone(), dirs[2].clone()]),
+                Vec::new(),
+                None,
+                factory.clone(),
+            );
+            (first, second)
+        });
+        cx.update(|cx| {
+            first
+                .update(cx, |r, w, cx| {
+                    r.open_path(
+                        &dirs[0].join("main.rs"),
+                        Open::Tab,
+                        Some((1, 4, 0)),
+                        true,
+                        w,
+                        cx,
+                    )
+                })
+                .unwrap();
+            second
+                .update(cx, |r, w, cx| {
+                    r.open_path(&dirs[2].join("main.rs"), Open::Tab, None, true, w, cx)
+                })
+                .unwrap();
+        });
+        // what the quit hook does
+        cx.update(|cx| {
+            crate::windows::save_windows(cx);
+            for handle in crate::windows::root_windows(cx) {
+                handle
+                    .update(cx, |r, _, cx| r.save_session_now(cx))
+                    .unwrap();
+            }
+        });
+        let saved = cx.update(|cx| state::current(cx).windows);
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].roots, [dirs[0].clone()]);
+        assert_eq!(saved[1].roots, dirs[1..]);
+        // the file on disk reads back the same
+        let text = fs::read_to_string(State::path().unwrap()).unwrap();
+        assert_eq!(State::parse(&text).windows, saved);
+
+        cx.update(|cx| {
+            for handle in crate::windows::root_windows(cx) {
+                handle.update(cx, |_, w, _| w.remove_window()).unwrap();
+            }
+        });
+        assert!(cx.update(|cx| crate::windows::root_windows(cx).is_empty()));
+        let restored = cx.update(|cx| crate::restore_windows(cx, &factory));
+        assert!(restored);
+        let (windows, titles) = cx.update(|cx| {
+            let windows = crate::windows::root_windows(cx);
+            let titles: Vec<(Vec<PathBuf>, Vec<String>)> = windows
+                .iter()
+                .map(|w| {
+                    w.read(cx)
+                        .map(|r| {
+                            let ws = r.workspace.read(cx);
+                            let tabs = ws
+                                .pane_ids()
+                                .into_iter()
+                                .flat_map(|p| ws.pane_titles(p, cx))
+                                .collect();
+                            (r.roots().to_vec(), tabs)
+                        })
+                        .unwrap()
+                })
+                .collect();
+            (windows.len(), titles)
+        });
+        assert_eq!(windows, 2);
+        let mut titles = titles;
+        titles.sort_by_key(|(roots, _)| roots.len());
+        assert_eq!(
+            titles[0],
+            (vec![dirs[0].clone()], vec!["main.rs".to_string()])
+        );
+        assert_eq!(titles[1], (dirs[1..].to_vec(), vec!["main.rs".to_string()]));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // `neu` finds the window of a root, adds folders to the origin window and opens new ones
+    #[gpui::test]
+    async fn requests_reach_two_windows_and_a_multi_root_one(cx: &mut TestAppContext) {
+        let _guard = reload::HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base = scratch("route-three");
+        let dirs = make_dirs(&base, &["a", "b", "c", "d", "e"]);
+        unsafe { std::env::set_var("HOME", base.join("home")) };
+        init_app(cx);
+        cx.update(|cx| cx.set_global(State::default()));
+        let factory: ItemFactory = Rc::new(|_, cx| Box::new(Editor::empty(cx)));
+        let handles = cx.update(|cx| {
+            [
+                WindowTarget::folder(dirs[0].clone()),
+                WindowTarget::folders(vec![dirs[1].clone(), dirs[2].clone()]),
+            ]
+            .map(|target| crate::open_window(cx, target, Vec::new(), None, factory.clone()))
+        });
+        let send = |cx: &mut TestAppContext, paths: Vec<PathBuf>, add: bool| {
+            let (reply, answer) = std::sync::mpsc::channel();
+            let request = Request::Open {
+                paths: paths.iter().map(|p| spec(p)).collect(),
+                mode: Mode::Tab,
+                origin: None,
+                wait: false,
+                add,
+            };
+            let message = crate::IpcMessage { request, reply };
+            cx.update(|cx| crate::route(message, &factory, cx));
+            answer.recv().unwrap()
+        };
+        let tabs = |cx: &mut TestAppContext, handle: &WindowHandle<Root>| -> Vec<String> {
+            cx.update(|cx| {
+                handle
+                    .read(cx)
+                    .map(|r| {
+                        let ws = r.workspace.read(cx);
+                        ws.pane_ids()
+                            .into_iter()
+                            .flat_map(|p| ws.pane_titles(p, cx))
+                            .collect()
+                    })
+                    .unwrap()
+            })
+        };
+
+        // a file of the second root of the multi root window lands there
+        assert!(send(cx, vec![dirs[2].join("main.rs")], false).ok);
+        assert_eq!(tabs(cx, &handles[1]), ["main.rs"]);
+        assert!(tabs(cx, &handles[0]).is_empty());
+        // the folder of the first window just focuses it, no window is made
+        assert!(send(cx, vec![dirs[0].clone()], false).ok);
+        assert_eq!(cx.update(|cx| crate::windows::root_windows(cx).len()), 2);
+        // a folder nobody shows gets its own window
+        assert!(send(cx, vec![dirs[3].clone()], false).ok);
+        let all = cx.update(|cx| crate::windows::root_windows(cx));
+        assert_eq!(all.len(), 3);
+        let roots_of = |cx: &mut TestAppContext, h: &WindowHandle<Root>| {
+            cx.update(|cx| h.read(cx).map(|r| r.roots().to_vec()).unwrap())
+        };
+        assert_eq!(roots_of(cx, &all[2]), [dirs[3].clone()]);
+        // --add joins the folder to a window, here the active one picked by the test platform
+        assert!(send(cx, vec![dirs[4].clone()], true).ok);
+        let total: usize = all.iter().map(|h| roots_of(cx, h).len()).sum();
+        assert!(total >= 5, "one window gained a root");
+        // --add without a folder is an error
+        assert!(!send(cx, vec![dirs[0].join("main.rs")], true).ok);
+        let _ = fs::remove_dir_all(&base);
     }
 }

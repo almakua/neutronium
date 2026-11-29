@@ -527,9 +527,15 @@ async fn symbol_items(
     items
 }
 
-pub fn relative_to(root: Option<&Path>, path: &Path) -> String {
-    match root.and_then(|r| path.strip_prefix(r).ok()) {
-        Some(rel) => rel.display().to_string(),
-        None => path.display().to_string(),
+// relative to the deepest root holding the path, with the root name in front when there are several
+pub fn relative_to(roots: &[PathBuf], path: &Path) -> String {
+    let Some(root) = roots::root_for(roots, path) else {
+        return path.display().to_string();
+    };
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    if roots.len() > 1 {
+        format!("{}/{}", roots::folder_name(root), rel.display())
+    } else {
+        rel.display().to_string()
     }
 }

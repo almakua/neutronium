@@ -33,6 +33,7 @@ libc = "0.2"
 futures = "0.3"
 terminal = { path = "crates/terminal" }
 ipc = { path = "crates/ipc" }
+roots = { path = "crates/roots" }
 polling = "3"
 notify = "8"
 ignore = "0.4"

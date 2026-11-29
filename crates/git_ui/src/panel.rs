@@ -42,63 +42,122 @@ enum Section {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Row {
-    Header(Section),
-    File(Section, usize),
+    // the title of a repository, shown when there are several
+    Repo(usize),
+    Header(usize, Section),
+    File(usize, Section, usize),
 }
 
 const ROW_HEIGHT: f32 = 24.;
 
-pub struct GitPanel {
+// one repository of the workspace with its own commit message and folded sections
+struct Repo {
     model: Entity<GitModel>,
-    focus: FocusHandle,
     message: Entity<Editor>,
     amend: bool,
     // what was typed before amend replaced it with the last message
     draft: Option<String>,
-    scroll: UniformListScrollHandle,
     collapsed: HashSet<Section>,
-    rows: Vec<Row>,
-    selected: Option<(Section, PathBuf)>,
+    // the repository itself is folded away
+    folded: bool,
     _subscriptions: Vec<Subscription>,
 }
 
+pub struct GitPanel {
+    repos: Vec<Repo>,
+    // the repository the commit box and the toolbar act on
+    active: usize,
+    focus: FocusHandle,
+    scroll: UniformListScrollHandle,
+    rows: Vec<Row>,
+    selected: Option<(usize, Section, PathBuf)>,
+}
+
 impl GitPanel {
-    pub fn new(model: Entity<GitModel>, cx: &mut Context<Self>) -> Self {
-        let message = Editor::mini("Message", cx);
-        let subscriptions = vec![
-            cx.observe(&model, |this, _, cx| {
-                this.rebuild(cx);
-                cx.notify();
-            }),
-            cx.observe(&message, |_, _, cx| cx.notify()),
-        ];
+    pub fn new(models: Vec<Entity<GitModel>>, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
-            model,
+            repos: Vec::new(),
+            active: 0,
             focus: cx.focus_handle(),
-            message,
-            amend: false,
-            draft: None,
             scroll: UniformListScrollHandle::new(),
-            collapsed: HashSet::new(),
             rows: Vec::new(),
             selected: None,
-            _subscriptions: subscriptions,
         };
-        this.rebuild(cx);
+        this.set_models(models, cx);
         this
     }
 
-    pub fn model(&self) -> &Entity<GitModel> {
-        &self.model
+    // shows these repositories, keeping the commit state of the ones that stay
+    pub fn set_models(&mut self, models: Vec<Entity<GitModel>>, cx: &mut Context<Self>) {
+        let active = self.repos.get(self.active).map(|r| r.model.clone());
+        let mut old = std::mem::take(&mut self.repos);
+        for model in models {
+            match old.iter().position(|r| r.model == model) {
+                Some(ix) => self.repos.push(old.remove(ix)),
+                None => {
+                    let message = Editor::mini("Message", cx);
+                    let subscriptions = vec![
+                        cx.observe(&model, |this, _, cx| {
+                            this.rebuild(cx);
+                            cx.notify();
+                        }),
+                        cx.observe(&message, |_, _, cx| cx.notify()),
+                    ];
+                    self.repos.push(Repo {
+                        model,
+                        message,
+                        amend: false,
+                        draft: None,
+                        collapsed: HashSet::new(),
+                        folded: false,
+                        _subscriptions: subscriptions,
+                    });
+                }
+            }
+        }
+        self.active = active
+            .and_then(|m| self.repos.iter().position(|r| r.model == m))
+            .unwrap_or(0);
+        self.selected = None;
+        self.rebuild(cx);
+        cx.notify();
+    }
+
+    // the repository the commit box and the toolbar act on
+    pub fn model(&self) -> Option<&Entity<GitModel>> {
+        self.repos.get(self.active).map(|r| &r.model)
+    }
+
+    // makes the repository holding the path the active one
+    pub fn set_active_path(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        let found = self.repos.iter().position(|r| {
+            r.model
+                .read(cx)
+                .workdir()
+                .is_some_and(|workdir| path.starts_with(workdir))
+        });
+        if let Some(ix) = found
+            && ix != self.active
+        {
+            self.active = ix;
+            self.rebuild(cx);
+            cx.notify();
+        }
+    }
+
+    fn repo(&self) -> Option<&Repo> {
+        self.repos.get(self.active)
     }
 
     // puts the cursor in the commit message
     pub fn focus_message(&self, window: &mut Window, cx: &App) {
-        window.focus(&self.message.read(cx).focus_handle(cx));
+        if let Some(repo) = self.repo() {
+            window.focus(&repo.message.read(cx).focus_handle(cx));
+        }
     }
 
-    fn list(&self, section: Section, cx: &App) -> Vec<Entry> {
-        let sections = &self.model.read(cx).sections;
+    fn list(&self, repo: usize, section: Section, cx: &App) -> Vec<Entry> {
+        let sections = &self.repos[repo].model.read(cx).sections;
         match section {
             Section::Conflicts => sections.conflicts.clone(),
             Section::Staged => sections.staged.clone(),
@@ -107,55 +166,89 @@ impl GitPanel {
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let model = self.model.read(cx);
-        let placeholder = match &model.head.branch {
-            Some(branch) => format!("Message (commit on {branch})"),
-            None => "Message".to_string(),
-        };
-        self.message
-            .update(cx, |editor, cx| editor.set_placeholder(&placeholder, cx));
-        let model = self.model.read(cx);
+        let multi = self
+            .repos
+            .iter()
+            .filter(|r| r.model.read(cx).is_repo())
+            .count()
+            > 1;
+        for repo in &self.repos {
+            let placeholder = match &repo.model.read(cx).head.branch {
+                Some(branch) => format!("Message (commit on {branch})"),
+                None => "Message".to_string(),
+            };
+            repo.message
+                .update(cx, |editor, cx| editor.set_placeholder(&placeholder, cx));
+        }
         let mut rows = Vec::new();
-        for (section, len) in [
-            (Section::Conflicts, model.sections.conflicts.len()),
-            (Section::Staged, model.sections.staged.len()),
-            (Section::Changes, model.sections.changes.len()),
-        ] {
-            if len == 0 {
+        for (ix, repo) in self.repos.iter().enumerate() {
+            let model = repo.model.read(cx);
+            if !model.is_repo() {
                 continue;
             }
-            rows.push(Row::Header(section));
-            if !self.collapsed.contains(&section) {
-                rows.extend((0..len).map(|ix| Row::File(section, ix)));
+            if multi {
+                rows.push(Row::Repo(ix));
+                if repo.folded {
+                    continue;
+                }
+            }
+            for (section, len) in [
+                (Section::Conflicts, model.sections.conflicts.len()),
+                (Section::Staged, model.sections.staged.len()),
+                (Section::Changes, model.sections.changes.len()),
+            ] {
+                if len == 0 {
+                    continue;
+                }
+                rows.push(Row::Header(ix, section));
+                if !repo.collapsed.contains(&section) {
+                    rows.extend((0..len).map(|file| Row::File(ix, section, file)));
+                }
             }
         }
         self.rows = rows;
+        // the active repository is one that exists, the first when it is not
+        let live = |ix: usize| self.repos[ix].model.read(cx).is_repo();
+        if !self.repos.is_empty()
+            && !live(self.active)
+            && let Some(ix) = (0..self.repos.len()).find(|ix| live(*ix))
+        {
+            self.active = ix;
+        }
     }
 
     fn can_commit(&self, cx: &App) -> bool {
-        let model = self.model.read(cx);
-        let has_message = !self.message.read(cx).content(cx).trim().is_empty();
-        has_message && (model.staged_count() > 0 || self.amend) && !model.is_busy()
+        let Some(repo) = self.repo() else {
+            return false;
+        };
+        let model = repo.model.read(cx);
+        let has_message = !repo.message.read(cx).content(cx).trim().is_empty();
+        has_message && (model.staged_count() > 0 || repo.amend) && !model.is_busy()
     }
 
     fn commit(&mut self, cx: &mut Context<Self>) {
         if !self.can_commit(cx) {
             return;
         }
-        let text = self.message.read(cx).content(cx);
+        let active = self.active;
+        let repo = &self.repos[active];
+        let text = repo.message.read(cx).content(cx);
         let message = format!("{}\n", text.trim_end());
-        let amend = self.amend;
-        let editor = self.message.clone();
+        let amend = repo.amend;
+        let editor = repo.message.clone();
+        let model = repo.model.clone();
         let this = cx.entity();
-        self.model.update(cx, |model, cx| {
+        model.update(cx, |model, cx| {
             model.commit(
                 message,
                 amend,
                 move |_, cx| {
                     editor.update(cx, |e, cx| e.set_content("", cx));
                     this.update(cx, |this, _| {
-                        this.amend = false;
-                        this.draft = None;
+                        if let Some(repo) = this.repos.get_mut(active) {
+                            repo.amend = false;
+                            repo.draft = None;
+                        }
                     });
                 },
                 cx,
@@ -164,27 +257,32 @@ impl GitPanel {
     }
 
     fn toggle_amend(&mut self, cx: &mut Context<Self>) {
-        if self.amend {
-            self.amend = false;
-            let draft = self.draft.take().unwrap_or_default();
-            self.message.update(cx, |e, cx| e.set_content(&draft, cx));
+        let active = self.active;
+        let Some(repo) = self.repos.get_mut(active) else {
+            return;
+        };
+        if repo.amend {
+            repo.amend = false;
+            let draft = repo.draft.take().unwrap_or_default();
+            repo.message.update(cx, |e, cx| e.set_content(&draft, cx));
             cx.notify();
             return;
         }
-        let Some(workdir) = self.model.read(cx).workdir().map(PathBuf::from) else {
+        let Some(workdir) = repo.model.read(cx).workdir().map(PathBuf::from) else {
             return;
         };
-        self.amend = true;
-        self.draft = Some(self.message.read(cx).content(cx));
+        repo.amend = true;
+        repo.draft = Some(repo.message.read(cx).content(cx));
         cx.spawn(async move |this, cx| {
             let last = cx
                 .background_spawn(async move { git::last_message(&workdir) })
                 .await;
             this.update(cx, |this, cx| {
-                if this.amend
+                if let Some(repo) = this.repos.get(active)
+                    && repo.amend
                     && let Some(last) = last
                 {
-                    this.message.update(cx, |e, cx| e.set_content(&last, cx));
+                    repo.message.update(cx, |e, cx| e.set_content(&last, cx));
                 }
                 cx.notify();
             })
@@ -198,32 +296,34 @@ impl GitPanel {
         entry.path.to_string_lossy().into_owned()
     }
 
-    fn stage(&mut self, entry: &Entry, cx: &mut Context<Self>) {
+    fn stage(&mut self, repo: usize, entry: &Entry, cx: &mut Context<Self>) {
         let paths = vec![Self::rel(entry)];
-        self.model.update(cx, |m, cx| {
+        self.repos[repo].model.update(cx, |m, cx| {
             m.run("Staging", move |dir| git::stage(&dir, &paths), cx)
         });
     }
 
-    fn unstage(&mut self, entry: &Entry, cx: &mut Context<Self>) {
+    fn unstage(&mut self, repo: usize, entry: &Entry, cx: &mut Context<Self>) {
         let paths = vec![Self::rel(entry)];
-        self.model.update(cx, |m, cx| {
+        self.repos[repo].model.update(cx, |m, cx| {
             m.run("Unstaging", move |dir| git::unstage(&dir, &paths), cx)
         });
     }
 
-    fn stage_all(&mut self, cx: &mut Context<Self>) {
-        self.model
+    fn stage_all(&mut self, repo: usize, cx: &mut Context<Self>) {
+        self.repos[repo]
+            .model
             .update(cx, |m, cx| m.run("Staging", |dir| git::stage_all(&dir), cx));
     }
 
-    fn unstage_all(&mut self, cx: &mut Context<Self>) {
-        self.model.update(cx, |m, cx| {
+    fn unstage_all(&mut self, repo: usize, cx: &mut Context<Self>) {
+        self.repos[repo].model.update(cx, |m, cx| {
             m.run("Unstaging", |dir| git::unstage_all(&dir), cx)
         });
     }
 
-    fn discard(&mut self, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
+    fn discard(&mut self, repo: usize, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
+        let model = self.repos[repo].model.clone();
         let path = Self::rel(entry);
         let untracked = entry.change == Change::Untracked;
         let message = format!("Discard changes to {}?", entry.name);
@@ -239,33 +339,37 @@ impl GitPanel {
             &["Discard", "Cancel"],
             cx,
         );
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             if !matches!(answer.await, Ok(0)) {
                 return;
             }
-            this.update(cx, |this, cx| {
-                this.model.update(cx, |m, cx| {
+            model
+                .update(cx, |m, cx| {
                     m.run(
                         "Discarding",
                         move |dir| git::discard(&dir, &path, untracked),
                         cx,
                     )
                 })
-            })
-            .ok();
+                .ok();
         })
         .detach();
     }
 
     fn open_entry(
         &mut self,
+        repo: usize,
         section: Section,
         entry: &Entry,
         clicks: usize,
         cx: &mut Context<Self>,
     ) {
-        self.selected = Some((section, entry.path.clone()));
-        let Some(workdir) = self.model.read(cx).workdir().map(PathBuf::from) else {
+        self.selected = Some((repo, section, entry.path.clone()));
+        if repo != self.active {
+            self.active = repo;
+            self.rebuild(cx);
+        }
+        let Some(workdir) = self.repos[repo].model.read(cx).workdir().map(PathBuf::from) else {
             return;
         };
         let path = workdir.join(&entry.path);
@@ -284,31 +388,108 @@ impl GitPanel {
 
     fn render_row(&mut self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         match self.rows[ix] {
-            Row::Header(section) => self.render_header(ix, section, theme, cx),
-            Row::File(section, file_ix) => {
-                let entries = self.list(section, cx);
+            Row::Repo(repo) => self.render_repo(ix, repo, theme, cx),
+            Row::Header(repo, section) => self.render_header(ix, repo, section, theme, cx),
+            Row::File(repo, section, file_ix) => {
+                let entries = self.list(repo, section, cx);
                 match entries.get(file_ix) {
-                    Some(entry) => self.render_file(ix, section, entry.clone(), theme, cx),
+                    Some(entry) => self.render_file(ix, repo, section, entry.clone(), theme, cx),
                     None => div().h(px(ROW_HEIGHT)).into_any_element(),
                 }
             }
         }
     }
 
+    // the title of a repository: click makes it the active one and folds it
+    fn render_repo(
+        &mut self,
+        ix: usize,
+        repo: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let state = &self.repos[repo];
+        let model = state.model.read(cx);
+        let name = model
+            .workdir()
+            .and_then(|w| w.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "No repository".to_string());
+        let branch = model.head.branch.clone();
+        let count = model.sections.staged.len()
+            + model.sections.changes.len()
+            + model.sections.conflicts.len();
+        let active = repo == self.active;
+        let open = !state.folded;
+        div()
+            .id(("git-repo", ix))
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .px_2()
+            .cursor_pointer()
+            .text_xs()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(if active { theme.fg } else { theme.muted_fg })
+            .when(active, |d| d.bg(theme.accent.opacity(0.12)))
+            .hover(|s| s.bg(theme.hover))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.active == repo {
+                    this.repos[repo].folded = !this.repos[repo].folded;
+                }
+                this.active = repo;
+                this.rebuild(cx);
+                cx.notify();
+            }))
+            .child(
+                svg()
+                    .path(if open {
+                        "icons/chevron-down.svg"
+                    } else {
+                        "icons/chevron-right.svg"
+                    })
+                    .size(px(14.))
+                    .text_color(theme.muted_fg),
+            )
+            .child(div().flex_none().child(name))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(gpui::FontWeight::NORMAL)
+                    .text_color(theme.muted_fg)
+                    .children(branch),
+            )
+            .child(
+                div()
+                    .min_w(px(18.))
+                    .px_1()
+                    .rounded_full()
+                    .bg(theme.hover)
+                    .text_center()
+                    .child(count.to_string()),
+            )
+            .into_any_element()
+    }
+
     fn render_header(
         &mut self,
         ix: usize,
+        repo: usize,
         section: Section,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let count = self.list(section, cx).len();
+        let count = self.list(repo, section, cx).len();
         let title = match section {
             Section::Conflicts => "Merge Conflicts",
             Section::Staged => "Staged Changes",
             Section::Changes => "Changes",
         };
-        let open = !self.collapsed.contains(&section);
+        let open = !self.repos[repo].collapsed.contains(&section);
         let action: Option<AnyElement> = match section {
             Section::Conflicts => None,
             Section::Staged => Some(
@@ -316,7 +497,7 @@ impl GitPanel {
                     ("unstage-all", ix),
                     "icons/minus.svg",
                     theme,
-                    cx.listener(|this, _, _, cx| this.unstage_all(cx)),
+                    cx.listener(move |this, _, _, cx| this.unstage_all(repo, cx)),
                 )
                 .into_any_element(),
             ),
@@ -325,7 +506,7 @@ impl GitPanel {
                     ("stage-all", ix),
                     "icons/plus.svg",
                     theme,
-                    cx.listener(|this, _, _, cx| this.stage_all(cx)),
+                    cx.listener(move |this, _, _, cx| this.stage_all(repo, cx)),
                 )
                 .into_any_element(),
             ),
@@ -344,8 +525,8 @@ impl GitPanel {
             .text_color(theme.muted_fg)
             .hover(|s| s.bg(theme.hover))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.collapsed.remove(&section) {
-                    this.collapsed.insert(section);
+                if !this.repos[repo].collapsed.remove(&section) {
+                    this.repos[repo].collapsed.insert(section);
                 }
                 this.rebuild(cx);
                 cx.notify();
@@ -377,12 +558,13 @@ impl GitPanel {
     fn render_file(
         &mut self,
         ix: usize,
+        repo: usize,
         section: Section,
         entry: Entry,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let selected = self.selected.as_ref() == Some(&(section, entry.path.clone()));
+        let selected = self.selected.as_ref() == Some(&(repo, section, entry.path.clone()));
         let icon = files::file_icon(&entry.name);
         let icon_color: Hsla = rgb(icon.color).into();
         let color = change_color(theme, entry.change);
@@ -399,7 +581,7 @@ impl GitPanel {
                         theme,
                         cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
-                            this.unstage(&e, cx)
+                            this.unstage(repo, &e, cx)
                         }),
                     )
                     .into_any_element(),
@@ -414,7 +596,7 @@ impl GitPanel {
                         theme,
                         cx.listener(move |this, _: &ClickEvent, window, cx| {
                             cx.stop_propagation();
-                            this.discard(&e1, window, cx)
+                            this.discard(repo, &e1, window, cx)
                         }),
                     )
                     .into_any_element(),
@@ -426,7 +608,7 @@ impl GitPanel {
                         theme,
                         cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
-                            this.stage(&e2, cx)
+                            this.stage(repo, &e2, cx)
                         }),
                     )
                     .into_any_element(),
@@ -441,7 +623,7 @@ impl GitPanel {
                         theme,
                         cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
-                            this.stage(&e, cx)
+                            this.stage(repo, &e, cx)
                         }),
                     )
                     .into_any_element(),
@@ -465,7 +647,7 @@ impl GitPanel {
             .when(selected, |d| d.bg(theme.accent.opacity(0.2)))
             .when(!selected, |d| d.hover(|s| s.bg(theme.hover)))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                this.open_entry(section, &clicked, event.click_count(), cx)
+                this.open_entry(repo, section, &clicked, event.click_count(), cx)
             }))
             .child(
                 svg()
@@ -517,9 +699,11 @@ impl GitPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let can_commit = self.can_commit(cx);
-        let amend = self.amend;
-        let error = self.model.read(cx).commit_error.clone();
-        let staged = self.model.read(cx).staged_count();
+        let repo = &self.repos[self.active];
+        let amend = repo.amend;
+        let message = repo.message.clone();
+        let error = repo.model.read(cx).commit_error.clone();
+        let staged = repo.model.read(cx).staged_count();
         let label = if amend { "Amend" } else { "Commit" };
         let hint = if staged == 0 && !amend {
             "Nothing staged"
@@ -546,7 +730,7 @@ impl GitPanel {
                     .border_color(theme.border)
                     .bg(theme.bg)
                     .overflow_hidden()
-                    .child(self.message.clone()),
+                    .child(message),
             )
             .children(error.map(|error| {
                 div()
@@ -598,18 +782,38 @@ impl GitPanel {
             )
     }
 
+    // runs a command on the model of the active repository
+    fn on_model(&self, cx: &mut App, run: impl FnOnce(&mut GitModel, &mut Context<GitModel>)) {
+        if let Some(model) = self.model().cloned() {
+            model.update(cx, run);
+        }
+    }
+
     fn render_toolbar(
         &mut self,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let model = self.model.read(cx);
-        let status = match (&model.busy, &model.progress) {
-            (Some(label), Some(line)) => format!("{label}: {line}"),
-            (Some(label), None) => format!("{label}..."),
+        let model = self.model().map(|m| m.read(cx));
+        let status = match model.map(|m| (&m.busy, &m.progress)) {
+            Some((Some(label), Some(line))) => format!("{label}: {line}"),
+            Some((Some(label), None)) => format!("{label}..."),
             _ => String::new(),
         };
-        let busy = model.is_busy();
+        let busy = model.is_some_and(|m| m.is_busy());
+        let title = match model
+            .and_then(|m| m.workdir())
+            .filter(|_| self.repos.len() > 1)
+        {
+            Some(workdir) => format!(
+                "SOURCE CONTROL: {}",
+                workdir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_uppercase())
+                    .unwrap_or_default()
+            ),
+            None => "SOURCE CONTROL".to_string(),
+        };
         let label = div()
             .id("git-status-label")
             .flex_1()
@@ -617,11 +821,7 @@ impl GitPanel {
             .truncate()
             .text_xs()
             .text_color(theme.muted_fg)
-            .child(if status.is_empty() {
-                "SOURCE CONTROL".to_string()
-            } else {
-                status
-            });
+            .child(if status.is_empty() { title } else { status });
         div()
             .flex_none()
             .h(px(32.))
@@ -649,19 +849,19 @@ impl GitPanel {
                 "git-fetch",
                 "icons/sync.svg",
                 theme,
-                cx.listener(|this, _, _, cx| this.model.update(cx, |m, cx| m.fetch(cx))),
+                cx.listener(|this, _, _, cx| this.on_model(cx, |m, cx| m.fetch(cx))),
             ))
             .child(icon_button(
                 "git-pull",
                 "icons/pull.svg",
                 theme,
-                cx.listener(|this, _, _, cx| this.model.update(cx, |m, cx| m.pull(cx))),
+                cx.listener(|this, _, _, cx| this.on_model(cx, |m, cx| m.pull(cx))),
             ))
             .child(icon_button(
                 "git-push",
                 "icons/push.svg",
                 theme,
-                cx.listener(|this, _, _, cx| this.model.update(cx, |m, cx| m.push(cx))),
+                cx.listener(|this, _, _, cx| this.on_model(cx, |m, cx| m.push(cx))),
             ))
             .child(icon_button(
                 "git-history",
@@ -673,7 +873,7 @@ impl GitPanel {
                 "git-refresh",
                 "icons/refresh.svg",
                 theme,
-                cx.listener(|this, _, _, cx| this.model.update(cx, |m, cx| m.refresh(cx))),
+                cx.listener(|this, _, _, cx| this.on_model(cx, |m, cx| m.refresh(cx))),
             ))
     }
 }
@@ -687,7 +887,7 @@ impl Focusable for GitPanel {
 impl Render for GitPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
-        let is_repo = self.model.read(cx).is_repo();
+        let is_repo = self.repos.iter().any(|r| r.model.read(cx).is_repo());
         let empty = self.rows.is_empty();
         let rows = self.rows.len();
         let list = cx.processor(|this: &mut Self, range: std::ops::Range<usize>, _, cx| {
@@ -752,7 +952,7 @@ mod tests {
         let root = dir.to_path_buf();
         let model = cx.new(|cx| GitModel::new(root, cx));
         let m = model.clone();
-        let (panel, _) = cx.add_window_view(|_, cx| GitPanel::new(m, cx));
+        let (panel, _) = cx.add_window_view(|_, cx| GitPanel::new(vec![m], cx));
         settle(cx);
         (model, panel)
     }
@@ -774,19 +974,20 @@ mod tests {
         // header plus two rows
         assert_eq!(panel.read_with(cx, |p, _| p.rows.len()), 3);
 
-        panel.update(cx, |p, cx| p.stage_all(cx));
+        panel.update(cx, |p, cx| p.stage_all(0, cx));
         settle(cx);
         assert_eq!(counts(cx).0, 2);
         assert_eq!(panel.read_with(cx, |p, _| p.rows.len()), 3);
         let entry = model.read_with(cx, |m, _| m.sections.staged[0].clone());
-        panel.update(cx, |p, cx| p.unstage(&entry, cx));
+        panel.update(cx, |p, cx| p.unstage(0, &entry, cx));
         settle(cx);
         assert_eq!(counts(cx).0, 1);
 
         // commit needs a message
         assert!(!panel.read_with(cx, |p, cx| p.can_commit(cx)));
         panel.update(cx, |p, cx| {
-            p.message
+            p.repos[0]
+                .message
                 .update(cx, |e, cx| e.set_content("add things\n\nwith a body", cx));
         });
         settle(cx);
@@ -799,24 +1000,26 @@ mod tests {
         );
         assert_eq!(counts(cx).0, 0);
         assert_eq!(
-            panel.read_with(cx, |p, cx| p.message.read(cx).content(cx)),
+            panel.read_with(cx, |p, cx| p.repos[0].message.read(cx).content(cx)),
             ""
         );
 
         // amend prefills the last message, toggling back restores the draft
         panel.update(cx, |p, cx| {
-            p.message.update(cx, |e, cx| e.set_content("draft", cx));
+            p.repos[0]
+                .message
+                .update(cx, |e, cx| e.set_content("draft", cx));
             p.toggle_amend(cx);
         });
         settle(cx);
         assert_eq!(
-            panel.read_with(cx, |p, cx| p.message.read(cx).content(cx)),
+            panel.read_with(cx, |p, cx| p.repos[0].message.read(cx).content(cx)),
             "add things\n\nwith a body"
         );
         panel.update(cx, |p, cx| p.toggle_amend(cx));
         settle(cx);
         assert_eq!(
-            panel.read_with(cx, |p, cx| p.message.read(cx).content(cx)),
+            panel.read_with(cx, |p, cx| p.repos[0].message.read(cx).content(cx)),
             "draft"
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -835,11 +1038,13 @@ mod tests {
         }
         let (model, panel) = open(&dir, cx);
         panel.update(cx, |p, cx| {
-            p.stage_all(cx);
+            p.stage_all(0, cx);
         });
         settle(cx);
         panel.update(cx, |p, cx| {
-            p.message.update(cx, |e, cx| e.set_content("blocked", cx));
+            p.repos[0]
+                .message
+                .update(cx, |e, cx| e.set_content("blocked", cx));
         });
         settle(cx);
         panel.update(cx, |p, cx| p.commit(cx));
@@ -848,7 +1053,7 @@ mod tests {
         assert!(error.unwrap().contains("lint failed"));
         // the message is kept for another try
         assert_eq!(
-            panel.read_with(cx, |p, cx| p.message.read(cx).content(cx)),
+            panel.read_with(cx, |p, cx| p.repos[0].message.read(cx).content(cx)),
             "blocked"
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -888,5 +1093,59 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&plain);
+    }
+
+    // two repositories: a header each, and the commit box acts on the active one
+    #[gpui::test]
+    async fn several_repositories_group_their_changes(cx: &mut TestAppContext) {
+        init_theme(cx);
+        let (one, two) = (fixture("multi-one"), fixture("multi-two"));
+        let models: Vec<Entity<GitModel>> = [&one, &two]
+            .iter()
+            .map(|dir| {
+                let root = dir.to_path_buf();
+                cx.new(|cx| GitModel::new(root, cx))
+            })
+            .collect();
+        let m = models.clone();
+        let (panel, _) = cx.add_window_view(|_, cx| GitPanel::new(m, cx));
+        settle(cx);
+        // per repository: its header, the Changes header and two files
+        assert_eq!(panel.read_with(cx, |p, _| p.rows.len()), 8);
+        assert!(panel.read_with(cx, |p, _| matches!(p.rows[0], Row::Repo(0))));
+        assert!(panel.read_with(cx, |p, _| matches!(p.rows[4], Row::Repo(1))));
+
+        // the file in focus picks the repository
+        panel.update(cx, |p, cx| p.set_active_path(&two.join("main.rs"), cx));
+        assert_eq!(panel.read_with(cx, |p, _| p.active), 1);
+        panel.update(cx, |p, cx| p.stage_all(1, cx));
+        settle(cx);
+        assert_eq!(models[1].read_with(cx, |m, _| m.sections.staged.len()), 2);
+        assert_eq!(models[0].read_with(cx, |m, _| m.sections.staged.len()), 0);
+        panel.update(cx, |p, cx| {
+            p.repos[1]
+                .message
+                .update(cx, |e, cx| e.set_content("second only", cx))
+        });
+        settle(cx);
+        panel.update(cx, |p, cx| p.commit(cx));
+        settle(cx);
+        assert_eq!(
+            git(&two, &["log", "-1", "--format=%s"]).trim(),
+            "second only"
+        );
+        assert_eq!(git(&one, &["log", "-1", "--format=%s"]).trim(), "initial");
+
+        // a folded repository hides its rows, and fewer models take rows away
+        panel.update(cx, |p, cx| {
+            p.repos[0].folded = true;
+            p.rebuild(cx);
+        });
+        assert!(panel.read_with(cx, |p, _| p.rows.len() < 8));
+        let first = models[0].clone();
+        panel.update(cx, |p, cx| p.set_models(vec![first], cx));
+        assert_eq!(panel.read_with(cx, |p, _| p.repos.len()), 1);
+        let _ = std::fs::remove_dir_all(&one);
+        let _ = std::fs::remove_dir_all(&two);
     }
 }

@@ -76,6 +76,13 @@ pub enum FilesEvent {
     History(PathBuf),
     // escape pressed, give the focus back to the editors
     Leave,
+    // the header button asks for a folder to add to the workspace
+    AddFolder,
+    // folders dropped from outside, to become roots
+    AddRoots(Vec<PathBuf>),
+    RemoveRoot(PathBuf),
+    // the roots in their new order after a drag
+    RootsReordered(Vec<PathBuf>),
 }
 
 impl EventEmitter<FilesEvent> for FilesPanel {}
@@ -97,10 +104,19 @@ pub(crate) struct Menu {
     pub kind: Kind,
 }
 
-pub struct FilesPanel {
-    pub(crate) tree: Tree,
+// one workspace root: its tree, watcher and branch pill
+pub(crate) struct RootTree {
+    pub tree: Tree,
     // repository top for gitignore rules, the root itself outside a repository
     top: PathBuf,
+    pub branch: Option<String>,
+    _watcher: Option<Watcher>,
+    _watch_task: Option<Task<()>>,
+}
+
+pub struct FilesPanel {
+    pub(crate) roots: Vec<RootTree>,
+    hide_ignored: bool,
     pub(crate) rows: Vec<Row>,
     pub(crate) selected: Option<PathBuf>,
     pub(crate) focus: FocusHandle,
@@ -120,18 +136,18 @@ pub struct FilesPanel {
     pub(crate) width: Pixels,
     // refreshed every render, rows read it to pick the selection style
     pub(crate) has_focus: bool,
-    _watcher: Option<Watcher>,
-    _watch_task: Option<Task<()>>,
 }
 
 impl FilesPanel {
-    pub fn new(root: PathBuf, hide_ignored: bool, width: Pixels, cx: &mut Context<Self>) -> Self {
-        let top = git::find_repo_root(&root).unwrap_or_else(|| root.clone());
-        let mut tree = Tree::new(root.clone());
-        tree.set_hide_ignored(hide_ignored);
+    pub fn new(
+        roots: Vec<PathBuf>,
+        hide_ignored: bool,
+        width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut this = Self {
-            tree,
-            top,
+            roots: Vec::new(),
+            hide_ignored,
             rows: Vec::new(),
             selected: None,
             focus: cx.focus_handle(),
@@ -150,21 +166,123 @@ impl FilesPanel {
             pending_reveal: None,
             width,
             has_focus: false,
-            _watcher: None,
-            _watch_task: None,
         };
-        this.load_dir(root.clone(), cx);
-        this.refresh_status(cx);
-        this.start_watching(&root, cx);
+        this.set_roots(roots, cx);
         this
     }
 
-    pub fn root(&self) -> &Path {
-        self.tree.root()
+    pub fn roots(&self) -> Vec<PathBuf> {
+        self.roots
+            .iter()
+            .map(|r| r.tree.root().to_path_buf())
+            .collect()
     }
 
     pub fn hide_ignored(&self) -> bool {
-        self.tree.hide_ignored()
+        self.hide_ignored
+    }
+
+    // makes the panel show exactly these roots in this order, keeping the trees that stay
+    pub fn set_roots(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let mut old = std::mem::take(&mut self.roots);
+        let mut fresh = Vec::new();
+        for root in roots {
+            match old.iter().position(|r| r.tree.root() == root) {
+                Some(ix) => self.roots.push(old.remove(ix)),
+                None => {
+                    let top = git::find_repo_root(&root).unwrap_or_else(|| root.clone());
+                    let mut tree = Tree::new(root.clone());
+                    tree.set_hide_ignored(self.hide_ignored);
+                    self.roots.push(RootTree {
+                        tree,
+                        top,
+                        branch: None,
+                        _watcher: None,
+                        _watch_task: None,
+                    });
+                    fresh.push(root);
+                }
+            }
+        }
+        for root in fresh {
+            self.load_dir(root.clone(), cx);
+            self.start_watching(&root, cx);
+        }
+        // a selection inside a removed root is gone with it
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|s| self.root_index(s).is_none())
+        {
+            self.selected = None;
+        }
+        self.edit = None;
+        self.menu = None;
+        self.rebuild_rows();
+        self.refresh_status(cx);
+        cx.notify();
+    }
+
+    // the branch each root shows next to its name
+    pub fn set_branches(&mut self, branches: &[(PathBuf, Option<String>)], cx: &mut Context<Self>) {
+        let mut changed = false;
+        for rt in &mut self.roots {
+            let branch = branches
+                .iter()
+                .find(|(root, _)| root == rt.tree.root())
+                .and_then(|(_, b)| b.clone());
+            if rt.branch != branch {
+                rt.branch = branch;
+                changed = true;
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn multi(&self) -> bool {
+        self.roots.len() > 1
+    }
+
+    // the deepest root holding the path
+    pub(crate) fn root_index(&self, path: &Path) -> Option<usize> {
+        self.roots
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| path.starts_with(r.tree.root()))
+            .max_by_key(|(_, r)| r.tree.root().components().count())
+            .map(|(ix, _)| ix)
+    }
+
+    pub(crate) fn tree_for(&self, path: &Path) -> Option<&Tree> {
+        self.root_index(path).map(|ix| &self.roots[ix].tree)
+    }
+
+    pub(crate) fn is_root(&self, path: &Path) -> bool {
+        self.roots.iter().any(|r| r.tree.root() == path)
+    }
+
+    pub(crate) fn first_root(&self) -> PathBuf {
+        self.roots
+            .first()
+            .map(|r| r.tree.root().to_path_buf())
+            .unwrap_or_default()
+    }
+
+    // nested roots show the same folder twice, so changes go to every tree holding the path
+    fn each_tree(&mut self, path: &Path, mut change: impl FnMut(&mut Tree)) {
+        for rt in &mut self.roots {
+            if path.starts_with(rt.tree.root()) {
+                change(&mut rt.tree);
+            }
+        }
+    }
+
+    fn any_tree(&self, path: &Path, check: impl Fn(&Tree) -> bool) -> bool {
+        self.roots
+            .iter()
+            .any(|r| path.starts_with(r.tree.root()) && check(&r.tree))
     }
 
     pub fn set_width(&mut self, width: Pixels) {
@@ -178,9 +296,12 @@ impl FilesPanel {
             *again = true;
             return;
         }
+        let Some(root_ix) = self.root_index(&dir) else {
+            return;
+        };
         self.loading.insert(dir.clone(), false);
-        let top = self.top.clone();
-        let parent_ignored = self.tree.is_ignored(&dir);
+        let top = self.roots[root_ix].top.clone();
+        let parent_ignored = self.roots[root_ix].tree.is_ignored(&dir);
         cx.spawn(async move |this, cx| {
             let (read_top, read_dir_path) = (top, dir.clone());
             let result = cx
@@ -201,15 +322,25 @@ impl FilesPanel {
         cx: &mut Context<Self>,
     ) {
         let again = self.loading.remove(&dir).unwrap_or(false);
-        if self.tree.contains(&dir) || dir == self.tree.root() {
-            self.tree.set_children(&dir, entries.unwrap_or_default());
+        let entries = entries.unwrap_or_default();
+        for rt in &mut self.roots {
+            if rt.tree.contains(&dir) || dir == rt.tree.root() {
+                rt.tree.set_children(&dir, entries.clone());
+            }
         }
         // a reveal reaches deeper as each level shows up
         if let Some(path) = self.pending_reveal.clone() {
-            self.tree.expand_to(&path);
+            self.each_tree(&path, |tree| {
+                tree.expand_to(&path);
+            });
         }
         self.rebuild_rows();
-        for next in self.tree.unloaded_expanded() {
+        let unloaded: Vec<PathBuf> = self
+            .roots
+            .iter()
+            .flat_map(|r| r.tree.unloaded_expanded())
+            .collect();
+        for next in unloaded {
             self.load_dir(next, cx);
         }
         if again {
@@ -220,18 +351,36 @@ impl FilesPanel {
     }
 
     pub(crate) fn rebuild_rows(&mut self) {
-        let mut rows = self.tree.rows();
+        let multi = self.multi();
+        let mut rows = Vec::new();
+        for rt in &self.roots {
+            let root = rt.tree.root();
+            if multi {
+                rows.push(Row {
+                    path: root.to_path_buf(),
+                    name: rt.tree.root_name().to_string(),
+                    depth: 0,
+                    kind: Kind::Dir,
+                    expanded: rt.tree.is_expanded(root),
+                    ignored: false,
+                    loading: false,
+                    is_root: true,
+                });
+            }
+            rows.extend(rt.tree.rows().into_iter().map(|mut row| {
+                row.depth += usize::from(multi);
+                row
+            }));
+        }
         if let Some(Edit {
             kind: EditKind::New { dir, kind },
             ..
         }) = &self.edit
         {
-            let slot = if dir == self.tree.root() {
-                Some((0, 0))
-            } else {
-                rows.iter()
-                    .position(|r| r.path == *dir)
-                    .map(|ix| (ix + 1, rows[ix].depth + 1))
+            let slot = match rows.iter().position(|r| r.path == *dir) {
+                Some(ix) => Some((ix + 1, rows[ix].depth + 1)),
+                None if self.is_root(dir) => Some((0, 0)),
+                None => None,
             };
             if let Some((ix, depth)) = slot {
                 rows.insert(
@@ -244,6 +393,7 @@ impl FilesPanel {
                         expanded: false,
                         ignored: false,
                         loading: false,
+                        is_root: false,
                     },
                 );
             }
@@ -253,7 +403,12 @@ impl FilesPanel {
 
     // reloads every known directory and the git status
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        for dir in self.tree.loaded_dirs() {
+        let dirs: Vec<PathBuf> = self
+            .roots
+            .iter()
+            .flat_map(|r| r.tree.loaded_dirs())
+            .collect();
+        for dir in dirs {
             self.load_dir(dir, cx);
         }
         self.refresh_status(cx);
@@ -265,15 +420,23 @@ impl FilesPanel {
             return;
         }
         self.status_running = true;
-        let root = self.tree.root().to_path_buf();
+        let roots = self.roots();
         cx.spawn(async move |this, cx| {
             loop {
-                let scan_root = root.clone();
+                let scan_roots = roots.clone();
                 let map = cx
                     .background_spawn(async move {
-                        git::read_status(&scan_root)
-                            .map(|repo| propagate(&repo, &scan_root))
-                            .unwrap_or_default()
+                        let mut all = StatusMap::new();
+                        for root in &scan_roots {
+                            let Some(repo) = git::read_status(root) else {
+                                continue;
+                            };
+                            for (path, status) in propagate(&repo, root) {
+                                let slot = all.entry(path).or_insert(status);
+                                *slot = slot.strongest(status);
+                            }
+                        }
+                        all
                     })
                     .await;
                 // keep runs apart when files change in bursts
@@ -304,8 +467,7 @@ impl FilesPanel {
                 return;
             }
         };
-        self._watcher = Some(watcher);
-        self._watch_task = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             while let Some(first) = rx.next().await {
                 let mut paths: HashSet<PathBuf> = first.into_iter().collect();
                 let started = Instant::now();
@@ -330,7 +492,11 @@ impl FilesPanel {
                     break;
                 }
             }
-        }));
+        });
+        if let Some(rt) = self.roots.iter_mut().find(|r| r.tree.root() == root) {
+            rt._watcher = Some(watcher);
+            rt._watch_task = Some(task);
+        }
     }
 
     fn on_fs_changed(&mut self, paths: HashSet<PathBuf>, cx: &mut Context<Self>) {
@@ -347,17 +513,17 @@ impl FilesPanel {
             if path.file_name().is_some_and(|n| n == ".gitignore") {
                 reload_all = true;
             }
-            if !self.tree.is_ignored(path) {
+            if !self.is_ignored(path) {
                 status = true;
             }
             if let Some(parent) = path.parent()
-                && self.tree.is_loaded(parent)
+                && self.any_tree(parent, |t| t.is_loaded(parent))
             {
                 reload.insert(parent.to_path_buf());
             }
         }
         if reload_all {
-            reload.extend(self.tree.loaded_dirs());
+            reload.extend(self.roots.iter().flat_map(|r| r.tree.loaded_dirs()));
         }
         for dir in reload {
             self.load_dir(dir, cx);
@@ -369,11 +535,15 @@ impl FilesPanel {
         let visible: Vec<PathBuf> = changed
             .into_iter()
             .filter(|p| !p.components().any(|c| c.as_os_str() == ".git"))
-            .filter(|p| !self.tree.is_ignored(p))
+            .filter(|p| !self.is_ignored(p))
             .collect();
         if !visible.is_empty() {
             cx.emit(FilesEvent::PathsChanged(visible));
         }
+    }
+
+    fn is_ignored(&self, path: &Path) -> bool {
+        self.tree_for(path).is_some_and(|t| t.is_ignored(path))
     }
 
     // selection and reveal
@@ -393,12 +563,13 @@ impl FilesPanel {
 
     // expands the ancestors of a file, selects it and scrolls it into view
     pub fn reveal(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if !path.starts_with(self.tree.root()) || path == self.tree.root() {
+        if self.root_index(path).is_none() || self.is_root(path) {
             return;
         }
-        let dirs = self.tree.expand_to(path);
+        let mut dirs = Vec::new();
+        self.each_tree(path, |tree| dirs.extend(tree.expand_to(path)));
         for dir in dirs {
-            if !self.tree.is_loaded(&dir) {
+            if !self.any_tree(&dir, |t| t.is_loaded(&dir)) {
                 self.load_dir(dir, cx);
             }
         }
@@ -416,7 +587,12 @@ impl FilesPanel {
         if let Some(ix) = self.rows.iter().position(|r| r.path == path) {
             self.scroll.scroll_to_item(ix, ScrollStrategy::Center);
             self.pending_reveal = None;
-        } else if self.loading.is_empty() && self.tree.unloaded_expanded().is_empty() {
+        } else if self.loading.is_empty()
+            && self
+                .roots
+                .iter()
+                .all(|r| r.tree.unloaded_expanded().is_empty())
+        {
             // hidden or gone, nothing more to wait for
             self.pending_reveal = None;
         }
@@ -435,12 +611,12 @@ impl FilesPanel {
     }
 
     pub(crate) fn toggle_dir(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let expand = !self.tree.is_expanded(path);
+        let expand = !self.tree_for(path).is_some_and(|t| t.is_expanded(path));
         self.set_expanded(path, expand, cx);
     }
 
     pub(crate) fn set_expanded(&mut self, path: &Path, expand: bool, cx: &mut Context<Self>) {
-        self.tree.set_expanded(path, expand);
+        self.each_tree(path, |tree| tree.set_expanded(path, expand));
         if expand {
             self.load_dir(path.to_path_buf(), cx);
         }
@@ -449,16 +625,57 @@ impl FilesPanel {
     }
 
     pub(crate) fn collapse_all(&mut self, cx: &mut Context<Self>) {
-        self.tree.collapse_all();
+        for rt in &mut self.roots {
+            rt.tree.collapse_all();
+        }
         self.rebuild_rows();
         cx.notify();
     }
 
     pub(crate) fn toggle_hide_ignored(&mut self, cx: &mut Context<Self>) {
-        let hide = !self.tree.hide_ignored();
-        self.tree.set_hide_ignored(hide);
+        let hide = !self.hide_ignored;
+        self.hide_ignored = hide;
+        for rt in &mut self.roots {
+            rt.tree.set_hide_ignored(hide);
+        }
         self.rebuild_rows();
         cx.emit(FilesEvent::HideIgnoredChanged(hide));
+        cx.notify();
+    }
+
+    // hides or shows the ignored entries of one root
+    pub(crate) fn toggle_root_ignored(&mut self, root: &Path, cx: &mut Context<Self>) {
+        if let Some(rt) = self.roots.iter_mut().find(|r| r.tree.root() == root) {
+            let hide = !rt.tree.hide_ignored();
+            rt.tree.set_hide_ignored(hide);
+        }
+        self.menu = None;
+        self.rebuild_rows();
+        cx.notify();
+    }
+
+    pub(crate) fn root_hides_ignored(&self, root: &Path) -> bool {
+        self.roots
+            .iter()
+            .find(|r| r.tree.root() == root)
+            .is_some_and(|r| r.tree.hide_ignored())
+    }
+
+    // moves the root `from` to where the root `to` is
+    pub(crate) fn move_root(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
+        let (Some(a), Some(b)) = (
+            self.roots.iter().position(|r| r.tree.root() == from),
+            self.roots.iter().position(|r| r.tree.root() == to),
+        ) else {
+            return;
+        };
+        if a == b {
+            return;
+        }
+        let moved = self.roots.remove(a);
+        self.roots.insert(b, moved);
+        self.rebuild_rows();
+        cx.emit(FilesEvent::RootsReordered(self.roots()));
         cx.notify();
     }
 
@@ -484,7 +701,8 @@ impl FilesPanel {
         if row.kind == Kind::Dir && row.expanded {
             self.set_expanded(&row.path, false, cx);
         } else if let Some(parent) = row.path.parent()
-            && parent != self.tree.root()
+            && !row.is_root
+            && (self.multi() || !self.is_root(parent))
         {
             self.select(parent.to_path_buf(), cx);
         }
@@ -593,7 +811,12 @@ impl FilesPanel {
     ) {
         self.cancel_edit(window, cx);
         window.focus(&self.focus);
-        if path != self.tree.root() {
+        if self.is_root(&path) {
+            // the root rows of a multi root tree are selectable too
+            if self.multi() {
+                self.selected = Some(path.clone());
+            }
+        } else {
             self.selected = Some(path.clone());
         }
         self.menu = Some(Menu {
@@ -609,7 +832,9 @@ impl FilesPanel {
         if kind == Kind::Dir {
             path.to_path_buf()
         } else {
-            path.parent().unwrap_or(self.tree.root()).to_path_buf()
+            path.parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| self.first_root())
         }
     }
 
@@ -628,14 +853,17 @@ impl FilesPanel {
         let target = match row {
             Some(row) if row.path.file_name().is_some_and(|n| n == NEW_ROW) => return,
             Some(row) => self.dir_for(&row.path, row.kind),
-            None => self.tree.root().to_path_buf(),
+            None => self.first_root(),
         };
         if self.drop_target.as_ref() == Some(&target) {
             return;
         }
         self.drop_target = Some(target.clone());
         self.hover_expand = None;
-        if self.tree.kind(&target) == Some(Kind::Dir) && !self.tree.is_expanded(&target) {
+        let closed = self
+            .tree_for(&target)
+            .is_some_and(|t| t.kind(&target) == Some(Kind::Dir) && !t.is_expanded(&target));
+        if closed {
             self.hover_expand = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor()
                     .timer(Duration::from_millis(600))
@@ -651,12 +879,53 @@ impl FilesPanel {
         cx.notify();
     }
 
+    // folders dropped from Finder can join the workspace instead of being copied in
+    pub(crate) fn dropped_external(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dirs: Vec<PathBuf> = paths.iter().filter(|p| p.is_dir()).cloned().collect();
+        if dirs.is_empty() {
+            return self.dropped(paths, true, cx);
+        }
+        let answer = window.prompt(
+            PromptLevel::Info,
+            "Add the folder to the workspace?",
+            Some("Copy puts it inside the folder under the pointer instead."),
+            &["Add to Workspace", "Copy", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            match answer.await {
+                Ok(0) => {
+                    this.update(cx, |this, cx| {
+                        this.drop_target = None;
+                        cx.emit(FilesEvent::AddRoots(dirs));
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Ok(1) => {
+                    this.update(cx, |this, cx| this.dropped(paths, true, cx))
+                        .ok();
+                }
+                _ => {
+                    this.update(cx, |this, cx| {
+                        this.drop_target = None;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            };
+        })
+        .detach();
+    }
+
     // moves or copies the dropped paths into the hovered folder
     pub(crate) fn dropped(&mut self, sources: Vec<PathBuf>, copy: bool, cx: &mut Context<Self>) {
-        let target = self
-            .drop_target
-            .take()
-            .unwrap_or_else(|| self.tree.root().to_path_buf());
+        let target = self.drop_target.take().unwrap_or_else(|| self.first_root());
         self.hover_expand = None;
         cx.notify();
         if sources.is_empty() {
@@ -713,11 +982,11 @@ impl FilesPanel {
         Buffer::sync_with_disk(paths, cx);
         let mut dirs = HashSet::new();
         for path in paths {
-            if self.tree.is_loaded(path) {
+            if self.any_tree(path, |t| t.is_loaded(path)) {
                 dirs.insert(path.clone());
             }
             if let Some(parent) = path.parent()
-                && self.tree.is_loaded(parent)
+                && self.any_tree(parent, |t| t.is_loaded(parent))
             {
                 dirs.insert(parent.to_path_buf());
             }
@@ -738,11 +1007,9 @@ impl FilesPanel {
         cx: &mut Context<Self>,
     ) {
         self.menu = None;
-        if dir != self.tree.root() {
-            self.tree.set_expanded(&dir, true);
-            if !self.tree.is_loaded(&dir) {
-                self.load_dir(dir.clone(), cx);
-            }
+        self.each_tree(&dir, |tree| tree.set_expanded(&dir, true));
+        if !self.any_tree(&dir, |t| t.is_loaded(&dir)) {
+            self.load_dir(dir.clone(), cx);
         }
         let placeholder = if kind == Kind::Dir {
             "Folder name"
@@ -834,7 +1101,9 @@ impl FilesPanel {
         let name = edit.input.read(cx).text();
         let (dir, renaming) = match &edit.kind {
             EditKind::Rename(path) => (
-                path.parent().unwrap_or(self.tree.root()).to_path_buf(),
+                path.parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| self.first_root()),
                 Some(path.clone()),
             ),
             EditKind::New { dir, .. } => (dir.clone(), None),
@@ -953,7 +1222,8 @@ impl FilesPanel {
     pub(crate) fn copy_path(&mut self, path: &Path, relative: bool, cx: &mut Context<Self>) {
         self.menu = None;
         let text = if relative {
-            path.strip_prefix(self.tree.root()).unwrap_or(path)
+            let root = self.tree_for(path).map(|t| t.root());
+            root.and_then(|r| path.strip_prefix(r).ok()).unwrap_or(path)
         } else {
             path
         };
@@ -1026,7 +1296,7 @@ mod tests {
     fn open(root: &Path, cx: &mut TestAppContext) -> Entity<FilesPanel> {
         cx.update(|cx| cx.set_global(Theme::dark()));
         let root = root.to_path_buf();
-        let panel = cx.new(|cx| FilesPanel::new(root, false, px(260.), cx));
+        let panel = cx.new(|cx| FilesPanel::new(vec![root], false, px(260.), cx));
         cx.run_until_parked();
         panel
     }
@@ -1079,7 +1349,7 @@ mod tests {
         let root = tree_dir("edit");
         cx.update(|cx| cx.set_global(Theme::dark()));
         let (panel, vcx) =
-            cx.add_window_view(|_, cx| FilesPanel::new(root.clone(), false, px(260.), cx));
+            cx.add_window_view(|_, cx| FilesPanel::new(vec![root.clone()], false, px(260.), cx));
         vcx.run_until_parked();
         vcx.update(|window, cx| {
             panel.update(cx, |p, cx| {
@@ -1129,7 +1399,7 @@ mod tests {
         let root = tree_dir("keys");
         cx.update(|cx| cx.set_global(Theme::dark()));
         let (panel, vcx) =
-            cx.add_window_view(|_, cx| FilesPanel::new(root.clone(), false, px(260.), cx));
+            cx.add_window_view(|_, cx| FilesPanel::new(vec![root.clone()], false, px(260.), cx));
         vcx.run_until_parked();
         panel.update(vcx, |p, cx| {
             p.on_select_next(cx);
@@ -1164,5 +1434,60 @@ mod tests {
         // drawing with the menu open must not panic
         vcx.run_until_parked();
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[gpui::test]
+    async fn several_roots_are_top_level_nodes(cx: &mut TestAppContext) {
+        let a = tree_dir("multi-a");
+        let b = tree_dir("multi-b");
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let panel = cx.new(|cx| FilesPanel::new(vec![a.clone(), b.clone()], false, px(260.), cx));
+        cx.run_until_parked();
+        let name_of = |p: &Path| p.file_name().unwrap().to_string_lossy().into_owned();
+        let (an, bn) = (name_of(&a), name_of(&b));
+        assert_eq!(
+            names(&panel, cx),
+            [
+                an.as_str(),
+                "docs",
+                "src",
+                "a.txt",
+                bn.as_str(),
+                "docs",
+                "src",
+                "a.txt"
+            ]
+        );
+        // revealing a file of the second root opens only that root's folders
+        panel.update(cx, |p, cx| p.reveal(&b.join("src/deep/lib.rs"), cx));
+        cx.run_until_parked();
+        assert_eq!(
+            panel.read_with(cx, |p, _| p.selected.clone()),
+            Some(b.join("src/deep/lib.rs"))
+        );
+        assert_eq!(names(&panel, cx).len(), 11);
+        // a root row folds its whole tree
+        panel.update(cx, |p, cx| p.toggle_dir(&a, cx));
+        assert_eq!(names(&panel, cx).len(), 8);
+        panel.update(cx, |p, cx| p.toggle_dir(&a, cx));
+        // roots can be reordered, and one can leave
+        panel.update(cx, |p, cx| p.move_root(&b, &a, cx));
+        assert_eq!(
+            panel.read_with(cx, |p, _| p.roots()),
+            [b.clone(), a.clone()]
+        );
+        assert_eq!(names(&panel, cx)[0], bn);
+        panel.update(cx, |p, cx| p.set_roots(vec![a.clone()], cx));
+        cx.run_until_parked();
+        // one root again: no root row
+        assert_eq!(names(&panel, cx), ["docs", "src", "a.txt"]);
+        // ignored files can be hidden for one root only
+        panel.update(cx, |p, cx| p.set_roots(vec![a.clone(), b.clone()], cx));
+        cx.run_until_parked();
+        panel.update(cx, |p, cx| p.toggle_root_ignored(&a, cx));
+        assert!(panel.read_with(cx, |p, _| p.root_hides_ignored(&a)
+            && !p.root_hides_ignored(&b)));
+        let _ = fs::remove_dir_all(&a);
+        let _ = fs::remove_dir_all(&b);
     }
 }

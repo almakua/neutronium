@@ -98,10 +98,26 @@ fn matching_and_paragraphs() {
 
 #[test]
 fn sentence_motions() {
-    check("|One two. Three four. Five", ")", "One two. |Three four. Five");
-    check("|One two. Three four. Five", "2)", "One two. Three four. |Five");
-    check("One two. Three |four. Five", "(", "One two. |Three four. Five");
-    check("One two. |Three four. Five", "(", "|One two. Three four. Five");
+    check(
+        "|One two. Three four. Five",
+        ")",
+        "One two. |Three four. Five",
+    );
+    check(
+        "|One two. Three four. Five",
+        "2)",
+        "One two. Three four. |Five",
+    );
+    check(
+        "One two. Three |four. Five",
+        "(",
+        "One two. |Three four. Five",
+    );
+    check(
+        "One two. |Three four. Five",
+        "(",
+        "|One two. Three four. Five",
+    );
 }
 
 #[test]
@@ -458,8 +474,16 @@ fn text_objects_delete() {
 
 #[test]
 fn block_objects_with_newlines() {
-    check("fn x() {\n    fo|o;\n    bar;\n}\n", "di{", "fn x() {\n|}\n");
-    check("fn x() {\n    fo|o;\n}\n", "ci{y<esc>", "fn x() {\n    |y\n}\n");
+    check(
+        "fn x() {\n    fo|o;\n    bar;\n}\n",
+        "di{",
+        "fn x() {\n|}\n",
+    );
+    check(
+        "fn x() {\n    fo|o;\n}\n",
+        "ci{y<esc>",
+        "fn x() {\n    |y\n}\n",
+    );
     check("fn x() {\n    fo|o;\n}\n", "da{", "fn x()| \n");
 }
 
@@ -721,8 +745,16 @@ fn substitute() {
     check("|Foo foo", ":s/foo/x/gi<cr>", "|x x");
     check("|Foo foo", ":s/foo/x/g<cr>", "|Foo x");
     check("|foo", ":s/o/0/g<cr>", "|f00");
-    check("|john smith", ":s/\\(\\w\\+\\) \\(\\w\\+\\)/\\2 \\1/<cr>", "|smith john");
-    check("|john smith", ":s/\\v(\\w+) (\\w+)/\\2, \\1/<cr>", "|smith, john");
+    check(
+        "|john smith",
+        ":s/\\(\\w\\+\\) \\(\\w\\+\\)/\\2 \\1/<cr>",
+        "|smith john",
+    );
+    check(
+        "|john smith",
+        ":s/\\v(\\w+) (\\w+)/\\2, \\1/<cr>",
+        "|smith, john",
+    );
     check("|abc", ":s/b/[&]/<cr>", "|a[b]c");
     check("|abc", ":s/b/\\&/<cr>", "|a&c");
     check("|abc", ":s/b/\\r/<cr>", "|a\nc");
@@ -778,7 +810,11 @@ fn global_and_vglobal() {
     check("|a\nb\nc", ":v/b/d<cr>", "|b");
     check("|a\nb\nc", ":g!/b/d<cr>", "|b");
     check("|a\nfoo\nb", ":g/foo/s/o/0/g<cr>", "a\n|f00\nb");
-    check("|a\nfoo\nb\nfoo", ":g/foo/normal Ax<cr>", "a\nfoox\nb\nfoo|x");
+    check(
+        "|a\nfoo\nb\nfoo",
+        ":g/foo/normal Ax<cr>",
+        "a\nfoox\nb\nfoo|x",
+    );
     check("|a\nb\nc", ":g/./m0<cr>", "|c\nb\na");
     check("|a\nb", ":g/a/t.<cr>", "a\n|a\nb");
     check("|a\nb\nc", ":2,3g/./d<cr>", "|a");
@@ -845,7 +881,13 @@ fn ex_file_commands() {
     t.keys(":e foo.txt<cr>:sp<cr>:vs<cr>:bn<cr>:bp<cr>");
     assert_eq!(
         t.host.cmds,
-        vec![Open("foo.txt".into()), SplitDown, SplitRight, NextTab, PrevTab]
+        vec![
+            Open("foo.txt".into()),
+            SplitDown,
+            SplitRight,
+            NextTab,
+            PrevTab
+        ]
     );
     let mut t = T::new("|a");
     t.keys(":nosuchcmd<cr>");
@@ -941,20 +983,23 @@ fn search_highlight_state() {
 #[test]
 fn mappings_in_insert_mode() {
     let mut t = T::new("|");
-    t.sh.maps.add(crate::MapMode::Insert, "jk", "<esc>", true, " ");
+    t.sh.maps
+        .add(crate::MapMode::Insert, "jk", "<esc>", true, " ");
     t.keys("ia");
     t.keys("jk");
     assert_eq!(t.text(), "a");
     assert_eq!(t.mode(), Mode::Normal);
     // a lone j is inserted once the next key breaks the mapping
     let mut t = T::new("|");
-    t.sh.maps.add(crate::MapMode::Insert, "jk", "<esc>", true, " ");
+    t.sh.maps
+        .add(crate::MapMode::Insert, "jk", "<esc>", true, " ");
     t.keys("ijx");
     assert_eq!(t.text(), "jx");
     assert_eq!(t.mode(), Mode::Insert);
     // and after the timeout
     let mut t = T::new("|");
-    t.sh.maps.add(crate::MapMode::Insert, "jk", "<esc>", true, " ");
+    t.sh.maps
+        .add(crate::MapMode::Insert, "jk", "<esc>", true, " ");
     t.keys("ij");
     assert_eq!(t.text(), "");
     t.timeout();
@@ -966,7 +1011,8 @@ fn mappings_in_insert_mode() {
 #[test]
 fn mappings_in_normal_mode() {
     let mut t = T::new("|a\nb\nc");
-    t.sh.maps.add(crate::MapMode::Normal, "<leader>d", ":d<cr>", false, " ");
+    t.sh.maps
+        .add(crate::MapMode::Normal, "<leader>d", ":d<cr>", false, " ");
     t.keys(" d");
     assert_eq!(t.text(), "b\nc");
     let mut t = T::new("|a b");
@@ -989,15 +1035,19 @@ fn mappings_in_normal_mode() {
 #[test]
 fn mapping_prefix_and_timeout() {
     let mut t = T::new("|a\nb\nc");
-    t.sh.maps.add(crate::MapMode::Normal, "<leader>w", ":1d<cr>", false, " ");
-    t.sh.maps.add(crate::MapMode::Normal, "<leader>wa", ":2d<cr>", false, " ");
+    t.sh.maps
+        .add(crate::MapMode::Normal, "<leader>w", ":1d<cr>", false, " ");
+    t.sh.maps
+        .add(crate::MapMode::Normal, "<leader>wa", ":2d<cr>", false, " ");
     t.keys(" w");
     assert_eq!(t.text(), "a\nb\nc");
     t.timeout();
     assert_eq!(t.text(), "b\nc");
     let mut t = T::new("|a\nb\nc");
-    t.sh.maps.add(crate::MapMode::Normal, "<leader>w", ":1d<cr>", false, " ");
-    t.sh.maps.add(crate::MapMode::Normal, "<leader>wa", ":2d<cr>", false, " ");
+    t.sh.maps
+        .add(crate::MapMode::Normal, "<leader>w", ":1d<cr>", false, " ");
+    t.sh.maps
+        .add(crate::MapMode::Normal, "<leader>wa", ":2d<cr>", false, " ");
     t.keys(" wa");
     assert_eq!(t.text(), "a\nc");
 }
@@ -1013,10 +1063,11 @@ fn mapping_to_actions() {
         " ",
     );
     t.keys(" s");
-    assert!(t
-        .host
-        .cmds
-        .contains(&crate::HostCmd::Action("workspace::SplitRight".into())));
+    assert!(
+        t.host
+            .cmds
+            .contains(&crate::HostCmd::Action("workspace::SplitRight".into()))
+    );
 }
 
 #[test]
@@ -1026,7 +1077,8 @@ fn visual_and_operator_mappings() {
     t.keys("vLd");
     assert_eq!(t.text(), "");
     let mut t = T::new("|foo bar");
-    t.sh.maps.add(crate::MapMode::Operator, "W", "iw", true, " ");
+    t.sh.maps
+        .add(crate::MapMode::Operator, "W", "iw", true, " ");
     t.keys("dW");
     assert_eq!(t.text(), " bar");
 }
@@ -1178,7 +1230,12 @@ fn window_and_misc_commands() {
     t.keys("<c-w>v<c-w>s<c-w>l<c-w>c");
     assert_eq!(
         t.host.cmds,
-        vec![SplitRight, SplitDown, FocusPane('l'), Close { force: false }]
+        vec![
+            SplitRight,
+            SplitDown,
+            FocusPane('l'),
+            Close { force: false }
+        ]
     );
     let mut t = T::new("|a");
     t.keys("gdgDK");
@@ -1294,13 +1351,109 @@ fn recording_state() {
 
 fn fuzz(seed0: u64, rounds: usize, starts: &[&str]) {
     let alphabet: Vec<&str> = vec![
-        "h", "j", "k", "l", "w", "b", "e", "W", "B", "E", "0", "$", "^", "G", "gg", "x", "X", "d",
-        "c", "y", "p", "P", "u", "<c-r>", ".", "i", "a", "A", "I", "o", "O", "<esc>", "v", "V",
-        "<c-v>", "iw", "aw", "i(", "a\"", "ip", "ap", "it", "ia", "J", "~", "r", "f", "t", ";",
-        ",", "%", "{", "}", "(", ")", "n", "N", "*", "/", "<cr>", "<bs>", "q", "a", "@", "@@",
-        "x", "y", "z", "s", "S", "D", "C", "Y", ">", "<", "=", "gu", "gU", "g~", "<c-a>",
-        "<c-x>", "m", "'", "`", "ys", "cs", "ds", ":", "s/a/b/g<cr>", "d<cr>", "g/a/d<cr>", "(",
-        ")", "\"", "foo", " ", "2", "3", "gv", "o", "<tab>", "<c-o>", "R",
+        "h",
+        "j",
+        "k",
+        "l",
+        "w",
+        "b",
+        "e",
+        "W",
+        "B",
+        "E",
+        "0",
+        "$",
+        "^",
+        "G",
+        "gg",
+        "x",
+        "X",
+        "d",
+        "c",
+        "y",
+        "p",
+        "P",
+        "u",
+        "<c-r>",
+        ".",
+        "i",
+        "a",
+        "A",
+        "I",
+        "o",
+        "O",
+        "<esc>",
+        "v",
+        "V",
+        "<c-v>",
+        "iw",
+        "aw",
+        "i(",
+        "a\"",
+        "ip",
+        "ap",
+        "it",
+        "ia",
+        "J",
+        "~",
+        "r",
+        "f",
+        "t",
+        ";",
+        ",",
+        "%",
+        "{",
+        "}",
+        "(",
+        ")",
+        "n",
+        "N",
+        "*",
+        "/",
+        "<cr>",
+        "<bs>",
+        "q",
+        "a",
+        "@",
+        "@@",
+        "x",
+        "y",
+        "z",
+        "s",
+        "S",
+        "D",
+        "C",
+        "Y",
+        ">",
+        "<",
+        "=",
+        "gu",
+        "gU",
+        "g~",
+        "<c-a>",
+        "<c-x>",
+        "m",
+        "'",
+        "`",
+        "ys",
+        "cs",
+        "ds",
+        ":",
+        "s/a/b/g<cr>",
+        "d<cr>",
+        "g/a/d<cr>",
+        "(",
+        ")",
+        "\"",
+        "foo",
+        " ",
+        "2",
+        "3",
+        "gv",
+        "o",
+        "<tab>",
+        "<c-o>",
+        "R",
     ];
     let docs = starts;
     let mut seed: u64 = seed0;
@@ -1361,11 +1514,13 @@ fn random_key_sequences_keep_the_state_sane() {
 
 #[test]
 fn random_key_sequences_with_several_cursors() {
-    let docs = ["|ab cd\n|ef gh\n|ij", "a|b\nc|d e\n|f", "|one two\n|three\n"];
+    let docs = [
+        "|ab cd\n|ef gh\n|ij",
+        "a|b\nc|d e\n|f",
+        "|one two\n|three\n",
+    ];
     fuzz(0xdead_beef_cafe_f00d, 6000, &docs);
 }
-
-
 
 #[test]
 fn tab_completes_command_names() {

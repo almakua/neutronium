@@ -58,6 +58,18 @@
         </dict>
         <dict>
             <key>CFBundleTypeName</key>
+            <string>Neutronium workspace</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>neutronium-workspace</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
             <string>Folder</string>
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>

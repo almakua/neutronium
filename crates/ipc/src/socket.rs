@@ -110,6 +110,7 @@ mod tests {
             mode: Mode::Tab,
             origin: None,
             wait: false,
+            add: false,
         }
     }
 

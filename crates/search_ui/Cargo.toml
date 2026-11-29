@@ -8,6 +8,7 @@ gpui.workspace = true
 theme.workspace = true
 editor.workspace = true
 files.workspace = true
+roots.workspace = true
 search.workspace = true
 futures.workspace = true
 

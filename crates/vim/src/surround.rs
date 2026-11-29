@@ -40,7 +40,11 @@ pub(crate) struct PendingSurround {
 }
 
 // the delimiter ranges around the cursor for a surround char
-fn delimiters(doc: &Doc, pos: usize, ch: char) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+fn delimiters(
+    doc: &Doc,
+    pos: usize,
+    ch: char,
+) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
     if needs_tag(ch) {
         let (open, close) = object::tag_ranges(doc, pos)?;
         return Some((open, close));
@@ -77,12 +81,15 @@ fn delimiters(doc: &Doc, pos: usize, ch: char) -> Option<(std::ops::Range<usize>
 }
 
 impl Vim {
-    pub(crate) fn surround_add(&mut self, sh: &mut Shared, h: &mut dyn Host, ch: char, tgts: Vec<Tgt>) {
+    pub(crate) fn surround_add(
+        &mut self,
+        sh: &mut Shared,
+        h: &mut dyn Host,
+        ch: char,
+        tgts: Vec<Tgt>,
+    ) {
         if needs_tag(ch) {
-            self.open_tag_prompt(PendingSurround {
-                tgts,
-                change: None,
-            });
+            self.open_tag_prompt(PendingSurround { tgts, change: None });
             return;
         }
         let _ = sh;
@@ -111,7 +118,11 @@ impl Vim {
                 range = a.min(doc.line_end(l2))..doc.line_end(l2);
             }
             let inner = doc.slice(range.clone());
-            let mut e = Eop::new(range.clone(), format!("{open}{inner}{close}"), Caret::Rel(0));
+            let mut e = Eop::new(
+                range.clone(),
+                format!("{open}{inner}{close}"),
+                Caret::Rel(0),
+            );
             e.primary = t.cur == self.primary;
             eops.push(e);
         }
@@ -134,7 +145,13 @@ impl Vim {
         self.apply_eops(h, eops);
     }
 
-    pub(crate) fn surround_change(&mut self, _sh: &mut Shared, h: &mut dyn Host, old: char, new: char) {
+    pub(crate) fn surround_change(
+        &mut self,
+        _sh: &mut Shared,
+        h: &mut dyn Host,
+        old: char,
+        new: char,
+    ) {
         let doc = self.doc(h);
         let mut found = Vec::new();
         for c in &self.cur {
@@ -169,13 +186,16 @@ impl Vim {
         let mut eops = Vec::new();
         for (i, (o, c)) in found.iter().enumerate() {
             let inner = doc.slice(o.end..c.start);
-            let mut e = Eop::new(o.start..c.end, format!("{open}{inner}{close}"), Caret::Rel(0));
+            let mut e = Eop::new(
+                o.start..c.end,
+                format!("{open}{inner}{close}"),
+                Caret::Rel(0),
+            );
             e.primary = i == self.primary.min(found.len() - 1);
             eops.push(e);
         }
         self.apply_eops(h, eops);
     }
-
 }
 
 #[cfg(test)]

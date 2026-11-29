@@ -73,8 +73,9 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 8.2 done: `neu <dir>` still opens a new window even if a rootless one exists
 - Phase 9 done: tests found by tree-sitter tree walk, go test -v text parsing, task links need cmd+click, all test runs share one "tests" tab, just recipes only parsed (just not installed)
 - Phase 10 done: jump labels on gs (s stays substitute), tag and argument objects text based, blockwise paste treated charwise, uppercase marks per editor, :e only existing files
+- Phase 11 done: one commit box for the active repo, `neu <dir>` from a terminal focuses or opens that folder window, LSP shared across roots only once the server is ready, removing the last root leaves a rootless window
 
-## Phase 11: Multi window and multi root (current)
+## Phase 11: Multi window and multi root
 
 A window holds a **workspace** of one or more root folders (or none). Root resolution (which root owns a path, nested roots, dedup by canonical path) and workspace file parsing in gpui free code, unit tested
 

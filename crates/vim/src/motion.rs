@@ -23,14 +23,8 @@ pub enum Motion {
     LastNonBlank,
     FileStart,
     FileEnd,
-    Find {
-        ch: char,
-        forward: bool,
-        till: bool,
-    },
-    RepeatFind {
-        reverse: bool,
-    },
+    Find { ch: char, forward: bool, till: bool },
+    RepeatFind { reverse: bool },
     Matching,
     ParaFwd,
     ParaBack,
@@ -39,28 +33,15 @@ pub enum Motion {
     ScreenTop,
     ScreenMiddle,
     ScreenBottom,
-    WordSearch {
-        forward: bool,
-    },
-    SearchNext {
-        reverse: bool,
-    },
-    Search {
-        pattern: String,
-        forward: bool,
-    },
-    Mark {
-        name: char,
-        exact: bool,
-    },
+    WordSearch { forward: bool },
+    SearchNext { reverse: bool },
+    Search { pattern: String, forward: bool },
+    Mark { name: char, exact: bool },
     Column,
     NextLineFnb,
     PrevLineFnb,
     LineFnb,
-    Unmatched {
-        open: char,
-        forward: bool,
-    },
+    Unmatched { open: char, forward: bool },
     Jump(usize),
 }
 
@@ -526,7 +507,8 @@ pub fn eval(m: &Motion, c: &Ctx) -> Option<Res> {
         }
         Motion::Up | Motion::Down => {
             let target = if *m == Motion::Up {
-                line.checked_sub(n).or(if line > 0 { Some(0) } else { None })?
+                line.checked_sub(n)
+                    .or(if line > 0 { Some(0) } else { None })?
             } else {
                 let t = (line + n).min(last);
                 if t == line {
@@ -550,7 +532,11 @@ pub fn eval(m: &Motion, c: &Ctx) -> Option<Res> {
                     break;
                 }
                 // the last word of a line ends the operated text at the line end
-                if i + 1 == n && c.op_pending && doc.line_of(next) > doc.line_of(p) && !is_blank_line(doc, doc.line_of(p)) {
+                if i + 1 == n
+                    && c.op_pending
+                    && doc.line_of(next) > doc.line_of(p)
+                    && !is_blank_line(doc, doc.line_of(p))
+                {
                     p = doc.line_end(doc.line_of(p)).max(p);
                 } else {
                     p = next;
@@ -604,10 +590,7 @@ pub fn eval(m: &Motion, c: &Ctx) -> Option<Res> {
             let target = (line + n - 1).min(last);
             let start = doc.line_start(target);
             let text: Vec<char> = doc.line_chars(target).collect();
-            let idx = text
-                .iter()
-                .rposition(|c| !c.is_whitespace())
-                .unwrap_or(0);
+            let idx = text.iter().rposition(|c| !c.is_whitespace()).unwrap_or(0);
             Res::new(start + idx, Kind::Inclusive)
         }
         Motion::FileStart => {

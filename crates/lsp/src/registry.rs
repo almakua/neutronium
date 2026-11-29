@@ -65,11 +65,9 @@ fn markers(key: &str) -> &'static [&'static str] {
     }
 }
 
-// the window root when the file lives in it, else the closest folder with a project marker
-pub fn find_root(file: &Path, window_root: Option<&Path>, key: &str) -> PathBuf {
-    if let Some(root) = window_root
-        && file.starts_with(root)
-    {
+// the deepest window root holding the file, else the closest folder with a project marker
+pub fn find_root(file: &Path, window_roots: &[PathBuf], key: &str) -> PathBuf {
+    if let Some(root) = roots::root_for(window_roots, file) {
         return root.to_path_buf();
     }
     let start = file.parent().unwrap_or(file);
@@ -181,10 +179,11 @@ mod tests {
     #[test]
     fn root_prefers_the_window_root() {
         let root = Path::new("/w");
-        assert_eq!(find_root(Path::new("/w/a/b.rs"), Some(root), "rust"), root);
+        let list = [root.to_path_buf()];
+        assert_eq!(find_root(Path::new("/w/a/b.rs"), &list, "rust"), root);
         // outside the root and without markers it is the folder of the file
         assert_eq!(
-            find_root(Path::new("/nonexistent-dir/x.rs"), Some(root), "rust"),
+            find_root(Path::new("/nonexistent-dir/x.rs"), &list, "rust"),
             Path::new("/nonexistent-dir")
         );
     }
@@ -194,7 +193,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("neu-lsp-root-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("Cargo.toml"), "").unwrap();
-        assert_eq!(find_root(&dir.join("src/lib.rs"), None, "rust"), dir);
+        assert_eq!(find_root(&dir.join("src/lib.rs"), &[], "rust"), dir);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

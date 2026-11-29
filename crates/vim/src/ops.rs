@@ -138,7 +138,11 @@ impl Vim {
         if clip {
             h.set_clipboard(&reg.text);
         }
-        let name = if matches!(name, Some('+' | '*')) { None } else { name };
+        let name = if matches!(name, Some('+' | '*')) {
+            None
+        } else {
+            name
+        };
         if delete {
             sh.regs.delete(name, reg, false);
         } else {
@@ -353,7 +357,14 @@ impl Vim {
         }
     }
 
-    pub(crate) fn exec_op(&mut self, sh: &mut Shared, h: &mut dyn Host, op: Op, target: &Target, cmd: &Cmd) {
+    pub(crate) fn exec_op(
+        &mut self,
+        sh: &mut Shared,
+        h: &mut dyn Host,
+        op: Op,
+        target: &Target,
+        cmd: &Cmd,
+    ) {
         let doc = self.doc(h);
         let mut tgts = Vec::new();
         {
@@ -387,7 +398,11 @@ impl Vim {
             }
             let _ = k;
         }
-        let times = if self.is_visual() { cmd.count.unwrap_or(1) } else { 1 };
+        let times = if self.is_visual() {
+            cmd.count.unwrap_or(1)
+        } else {
+            1
+        };
         self.run_op(sh, h, op, tgts, cmd, times);
     }
 
@@ -407,7 +422,11 @@ impl Vim {
 
     fn primary_register(&self, doc: &Doc, tgts: &[Tgt]) -> Register {
         let mine: Vec<&Tgt> = tgts.iter().filter(|t| t.cur == self.primary).collect();
-        let mine = if mine.is_empty() { tgts.iter().collect() } else { mine };
+        let mine = if mine.is_empty() {
+            tgts.iter().collect()
+        } else {
+            mine
+        };
         if mine.len() == 1 {
             return Self::tgt_text(doc, mine[0]);
         }
@@ -523,7 +542,10 @@ impl Vim {
                 let width = h.tab_width();
                 let mut eops = Vec::new();
                 for t in &tgts {
-                    let (l1, l2) = (doc.line_of(t.range.start), doc.line_of(t.range.end.saturating_sub(1).max(t.range.start)));
+                    let (l1, l2) = (
+                        doc.line_of(t.range.start),
+                        doc.line_of(t.range.end.saturating_sub(1).max(t.range.start)),
+                    );
                     for l in l1..=l2.min(doc.last_line()) {
                         let ls = doc.line_start(l);
                         let indent_len = doc.indent_of(l).chars().count();
@@ -652,7 +674,9 @@ impl Vim {
         let k = kind?;
         let t = tgts.first()?;
         let last = tgts.last()?;
-        let lines = doc.line_of(last.range.end.saturating_sub(1).max(t.range.start)) - doc.line_of(t.range.start) + 1;
+        let lines = doc.line_of(last.range.end.saturating_sub(1).max(t.range.start))
+            - doc.line_of(t.range.start)
+            + 1;
         let cols = if k == VKind::Line {
             0
         } else if lines == 1 || k == VKind::Block {
@@ -699,7 +723,14 @@ impl Vim {
     }
 
     // p and P
-    pub(crate) fn paste(&mut self, sh: &mut Shared, h: &mut dyn Host, cmd: &Cmd, before: bool, cursor_after: bool) {
+    pub(crate) fn paste(
+        &mut self,
+        sh: &mut Shared,
+        h: &mut dyn Host,
+        cmd: &Cmd,
+        before: bool,
+        cursor_after: bool,
+    ) {
         let Some(reg) = self.read_register(sh, h, cmd.reg) else {
             return;
         };
@@ -742,7 +773,11 @@ impl Vim {
                         .count();
                     if before {
                         let at = doc.line_start(line);
-                        let caret = if cursor_after { body.chars().count() } else { first_indent };
+                        let caret = if cursor_after {
+                            body.chars().count()
+                        } else {
+                            first_indent
+                        };
                         Eop::new(at..at, body, Caret::Rel(caret))
                     } else if line >= doc.last_line() && !doc.ends_with_newline() {
                         let trimmed = body.strip_suffix('\n').unwrap_or(&body);
@@ -752,7 +787,11 @@ impl Vim {
                         Eop::new(doc.len()..doc.len(), text, Caret::Rel(caret))
                     } else {
                         let at = doc.next_line_start(line);
-                        let caret = if cursor_after { body.chars().count() } else { first_indent };
+                        let caret = if cursor_after {
+                            body.chars().count()
+                        } else {
+                            first_indent
+                        };
                         Eop::new(at..at, body, Caret::Rel(caret))
                     }
                 }
@@ -800,7 +839,11 @@ impl Vim {
                     _ => {}
                 }
                 let len = text.chars().count();
-                let caret = if text.contains('\n') { 0 } else { len.saturating_sub(1) };
+                let caret = if text.contains('\n') {
+                    0
+                } else {
+                    len.saturating_sub(1)
+                };
                 let mut e = Eop::new(range, text.clone(), Caret::Rel(caret));
                 e.primary = i == self.primary;
                 eops.push(e);
@@ -957,10 +1000,7 @@ impl Vim {
             let text = doc.line_text(line);
             let col = doc.col_of(c.head);
             let byte_col: usize = text.chars().take(col).map(char::len_utf8).sum();
-            let Some(m) = re
-                .find_iter(&text)
-                .find(|m| m.end() > byte_col)
-            else {
+            let Some(m) = re.find_iter(&text).find(|m| m.end() > byte_col) else {
                 continue;
             };
             let s = m.as_str();
@@ -982,11 +1022,7 @@ impl Vim {
                 if digits.len() > 1 && digits.starts_with('0') {
                     out = format!("{:0>w$}", out, w = digits.len());
                 }
-                if new < 0 {
-                    format!("-{out}")
-                } else {
-                    out
-                }
+                if new < 0 { format!("-{out}") } else { out }
             };
             let start = doc.line_start(line) + text[..m.start()].chars().count();
             let end = start + s.chars().count();
