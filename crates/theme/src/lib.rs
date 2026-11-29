@@ -1,13 +1,14 @@
 mod config;
 mod edit;
 pub mod fonts;
+pub mod metrics;
 
 pub use config::{Config, LspConfig, SidebarPosition};
 pub use edit::{Setting, edit_config_text, set_config_value};
 
 use std::collections::HashMap;
 
-use gpui::{Global, Hsla, rgb, rgba};
+use gpui::{Global, Hsla, Rgba, rgb, rgba};
 use serde::Deserialize;
 
 // the theme used when `theme` is unset or unknown
@@ -30,8 +31,87 @@ pub struct Syntax {
     pub tag: Hsla,
     // function parameters
     pub parameter: Hsla,
+    // macro invocations
+    pub r#macro: Hsla,
     // draw comments in italics
     pub italic_comments: bool,
+}
+
+// accent of an element tile by the kind of what it shows
+#[derive(Clone, PartialEq)]
+pub struct TileAccents {
+    pub term: Hsla,
+    pub rust: Hsla,
+    pub config: Hsla,
+    pub markdown: Hsla,
+    pub log: Hsla,
+    pub code: Hsla,
+    pub git: Hsla,
+    pub other: Hsla,
+}
+
+impl TileAccents {
+    fn blank() -> Self {
+        Self {
+            term: BLANK,
+            rust: BLANK,
+            config: BLANK,
+            markdown: BLANK,
+            log: BLANK,
+            code: BLANK,
+            git: BLANK,
+            other: BLANK,
+        }
+    }
+
+    fn slot(&mut self, name: &str) -> Option<&mut Hsla> {
+        Some(match name {
+            "term" => &mut self.term,
+            "rust" => &mut self.rust,
+            "config" => &mut self.config,
+            "markdown" => &mut self.markdown,
+            "log" => &mut self.log,
+            "code" => &mut self.code,
+            "git" => &mut self.git,
+            "other" => &mut self.other,
+            _ => return None,
+        })
+    }
+}
+
+// placeholder of a slot that `Chrome` fills in
+const BLANK: Hsla = Hsla {
+    h: 0.,
+    s: 0.,
+    l: 0.,
+    a: 0.,
+};
+
+// `color` at the given alpha, whatever alpha it had
+pub fn with_alpha(color: Hsla, alpha: f32) -> Hsla {
+    Hsla { a: alpha, ..color }
+}
+
+// linear mix in rgb, `t` 0 gives `a` and 1 gives `b`
+pub fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let (a, b) = (Rgba::from(a), Rgba::from(b));
+    let lerp = |x: f32, y: f32| x + (y - x) * t;
+    Rgba {
+        r: lerp(a.r, b.r),
+        g: lerp(a.g, b.g),
+        b: lerp(a.b, b.b),
+        a: lerp(a.a, b.a),
+    }
+    .into()
+}
+
+// the glow of a focused or running element: a ring and a soft halo
+pub fn ring_alpha(color: Hsla) -> Hsla {
+    with_alpha(color, 0.2)
+}
+
+pub fn halo_alpha(color: Hsla) -> Hsla {
+    with_alpha(color, 0.33)
 }
 
 // black red green yellow blue magenta cyan white, then the bright variants
@@ -65,6 +145,21 @@ pub struct Theme {
     pub hover: Hsla,
     pub tab_active: Hsla,
     pub tab_inactive: Hsla,
+    // the three depths of the chrome: crust is the darkest, then mantle, then bg
+    pub crust: Hsla,
+    pub mantle: Hsla,
+    pub surface0: Hsla,
+    pub surface2: Hsla,
+    // secondary and muted text, overlay2 and overlay1 in Catppuccin
+    pub subtle_fg: Hsla,
+    pub faint_fg: Hsla,
+    // the prompt box and its caret
+    pub prompt: Hsla,
+    // bonds between tiles
+    pub bond: Hsla,
+    // focus rings and tethers
+    pub focus: Hsla,
+    pub tile_accents: TileAccents,
     pub selection: Hsla,
     pub cursor: Hsla,
     pub find_match: Hsla,
@@ -225,6 +320,15 @@ impl Theme {
         for (key, value) in &file.syntax {
             theme.syntax.set_value(key, value);
         }
+        // slots the file leaves out follow the base slots it did change
+        let touched = |name: &str| file.colors.contains_key(name);
+        let derived = theme.chrome();
+        derived.apply(&mut theme, |slot| {
+            !touched(slot)
+                && !(slot == "tile_accents"
+                    && file.colors.keys().any(|k| k.starts_with("tile_accent_")))
+                && derived_from(slot).iter().any(|src| touched(src))
+        });
         Ok(theme)
     }
 
@@ -245,6 +349,12 @@ impl Theme {
             }
             return;
         }
+        if let Some(name) = key.strip_prefix("tile_accent_") {
+            if let Some(slot) = self.tile_accents.slot(name) {
+                *slot = color;
+            }
+            return;
+        }
         let slot = match key {
             "bg" => &mut self.bg,
             "panel_bg" => &mut self.panel_bg,
@@ -255,6 +365,15 @@ impl Theme {
             "hover" => &mut self.hover,
             "tab_active" => &mut self.tab_active,
             "tab_inactive" => &mut self.tab_inactive,
+            "crust" => &mut self.crust,
+            "mantle" => &mut self.mantle,
+            "surface0" => &mut self.surface0,
+            "surface2" => &mut self.surface2,
+            "subtle_fg" => &mut self.subtle_fg,
+            "faint_fg" => &mut self.faint_fg,
+            "prompt" => &mut self.prompt,
+            "bond" => &mut self.bond,
+            "focus" => &mut self.focus,
             "selection" => &mut self.selection,
             "cursor" => &mut self.cursor,
             "find_match" => &mut self.find_match,
@@ -314,8 +433,27 @@ impl Theme {
             hover: c(p.surface0),
             tab_active: c(p.base),
             tab_inactive: c(p.crust),
+            crust: c(p.crust),
+            mantle: c(p.mantle),
+            surface0: c(p.surface0),
+            surface2: c(p.surface2),
+            subtle_fg: c(p.overlay2),
+            faint_fg: c(p.overlay1),
+            prompt: c(p.pink),
+            bond: c(p.lavender),
+            focus: c(p.mauve),
+            tile_accents: TileAccents {
+                term: c(p.mauve),
+                rust: c(p.peach),
+                config: c(p.yellow),
+                markdown: c(p.blue),
+                log: c(p.teal),
+                code: c(p.sky),
+                git: c(p.green),
+                other: c(p.overlay2),
+            },
             selection: with(p.overlay2, 0x40),
-            cursor: c(p.rosewater),
+            cursor: c(p.mauve),
             find_match: with(p.yellow, 0x40),
             find_match_active: with(p.yellow, 0x99),
             bracket_match: with(p.mauve, 0x55),
@@ -336,7 +474,7 @@ impl Theme {
             inlay_hint_fg: c(p.overlay1),
             inlay_hint_bg: with(p.surface0, 0x80),
             popover_bg: c(p.mantle),
-            popover_border: c(p.surface1),
+            popover_border: c(p.surface0),
             task_running: c(p.yellow),
             task_success: c(p.green),
             task_failed: c(p.red),
@@ -352,18 +490,19 @@ impl Theme {
             syntax: Syntax {
                 keyword: c(p.mauve),
                 string: c(p.green),
-                comment: c(p.overlay2),
+                comment: c(p.overlay1),
                 function: c(p.blue),
                 r#type: c(p.yellow),
                 number: c(p.peach),
                 constant: c(p.peach),
                 variable: c(p.text),
                 property: c(p.lavender),
-                operator: c(p.sky),
+                operator: c(p.overlay2),
                 punctuation: c(p.overlay2),
                 attribute: c(p.yellow),
                 tag: c(p.mauve),
                 parameter: c(p.maroon),
+                r#macro: c(p.teal),
                 italic_comments: true,
             },
         }
@@ -371,6 +510,12 @@ impl Theme {
 
     // one dark inspired palette
     pub fn dark() -> Self {
+        let mut theme = Self::dark_base();
+        theme.chrome().apply(&mut theme, |_| true);
+        theme
+    }
+
+    fn dark_base() -> Self {
         Self {
             bg: rgb(0x282c34).into(),
             panel_bg: rgb(0x21252b).into(),
@@ -381,6 +526,16 @@ impl Theme {
             hover: rgb(0x2c313a).into(),
             tab_active: rgb(0x282c34).into(),
             tab_inactive: rgb(0x21252b).into(),
+            crust: BLANK,
+            mantle: BLANK,
+            surface0: BLANK,
+            surface2: BLANK,
+            subtle_fg: BLANK,
+            faint_fg: BLANK,
+            prompt: BLANK,
+            bond: BLANK,
+            focus: BLANK,
+            tile_accents: TileAccents::blank(),
             selection: rgba(0x61afef40).into(),
             cursor: rgb(0x528bff).into(),
             find_match: rgba(0xe5c07b40).into(),
@@ -431,6 +586,7 @@ impl Theme {
                 attribute: rgb(0xd19a66).into(),
                 tag: rgb(0xe06c75).into(),
                 parameter: rgb(0xe9967a).into(),
+                r#macro: rgb(0x56b6c2).into(),
                 italic_comments: false,
             },
         }
@@ -438,6 +594,12 @@ impl Theme {
 
     // one light inspired palette
     pub fn light() -> Self {
+        let mut theme = Self::light_base();
+        theme.chrome().apply(&mut theme, |_| true);
+        theme
+    }
+
+    fn light_base() -> Self {
         Self {
             bg: rgb(0xfafafa).into(),
             panel_bg: rgb(0xeaeaeb).into(),
@@ -448,6 +610,16 @@ impl Theme {
             hover: rgb(0xf0f0f1).into(),
             tab_active: rgb(0xfafafa).into(),
             tab_inactive: rgb(0xeaeaeb).into(),
+            crust: BLANK,
+            mantle: BLANK,
+            surface0: BLANK,
+            surface2: BLANK,
+            subtle_fg: BLANK,
+            faint_fg: BLANK,
+            prompt: BLANK,
+            bond: BLANK,
+            focus: BLANK,
+            tile_accents: TileAccents::blank(),
             selection: rgba(0x4078f240).into(),
             cursor: rgb(0x526fff).into(),
             find_match: rgba(0xc1840140).into(),
@@ -498,8 +670,94 @@ impl Theme {
                 attribute: rgb(0x986801).into(),
                 tag: rgb(0xe45649).into(),
                 parameter: rgb(0xb5523b).into(),
+                r#macro: rgb(0x0184bc).into(),
                 italic_comments: false,
             },
+        }
+    }
+}
+
+// the slots of the chrome that follow the base slots when a theme does not define them
+struct Chrome {
+    crust: Hsla,
+    mantle: Hsla,
+    surface0: Hsla,
+    surface2: Hsla,
+    subtle_fg: Hsla,
+    faint_fg: Hsla,
+    accent: Hsla,
+    tile_accents: TileAccents,
+}
+
+// the base slots each derived slot is computed from
+fn derived_from(slot: &str) -> &'static [&'static str] {
+    match slot {
+        "crust" | "mantle" => &["panel_bg", "bg"],
+        "surface0" | "surface2" => &["bg", "fg"],
+        "subtle_fg" | "faint_fg" => &["muted_fg", "fg"],
+        "prompt" | "bond" | "focus" => &["accent"],
+        "tile_accents" => &[
+            "accent",
+            "git_conflict",
+            "git_modified",
+            "git_added",
+            "muted_fg",
+        ],
+        _ => &[],
+    }
+}
+
+impl Theme {
+    fn chrome(&self) -> Chrome {
+        let dark = self.bg.l < 0.5;
+        let black = Hsla {
+            h: 0.,
+            s: 0.,
+            l: 0.,
+            a: 1.,
+        };
+        let faint = mix(self.muted_fg, self.fg, 0.2);
+        Chrome {
+            crust: mix(self.panel_bg, black, if dark { 0.3 } else { 0.04 }),
+            mantle: self.panel_bg,
+            surface0: mix(self.bg, self.fg, 0.12),
+            surface2: mix(self.bg, self.fg, 0.3),
+            subtle_fg: mix(self.muted_fg, self.fg, 0.5),
+            faint_fg: faint,
+            accent: self.accent,
+            tile_accents: TileAccents {
+                term: self.accent,
+                rust: self.git_conflict,
+                config: self.git_modified,
+                markdown: self.syntax.function,
+                log: self.diag_info,
+                code: self.syntax.string,
+                git: self.git_added,
+                other: faint,
+            },
+        }
+    }
+}
+
+impl Chrome {
+    // writes the slots `wanted` says yes to
+    fn apply(self, theme: &mut Theme, wanted: impl Fn(&str) -> bool) {
+        let set = |slot: &mut Hsla, name: &str, value: Hsla| {
+            if wanted(name) {
+                *slot = value;
+            }
+        };
+        set(&mut theme.crust, "crust", self.crust);
+        set(&mut theme.mantle, "mantle", self.mantle);
+        set(&mut theme.surface0, "surface0", self.surface0);
+        set(&mut theme.surface2, "surface2", self.surface2);
+        set(&mut theme.subtle_fg, "subtle_fg", self.subtle_fg);
+        set(&mut theme.faint_fg, "faint_fg", self.faint_fg);
+        set(&mut theme.prompt, "prompt", self.accent);
+        set(&mut theme.bond, "bond", self.accent);
+        set(&mut theme.focus, "focus", self.accent);
+        if wanted("tile_accents") {
+            theme.tile_accents = self.tile_accents;
         }
     }
 }
@@ -530,6 +788,7 @@ impl Syntax {
             "attribute" => &mut self.attribute,
             "tag" => &mut self.tag,
             "parameter" => &mut self.parameter,
+            "macro" => &mut self.r#macro,
             _ => return,
         };
         *slot = color;
@@ -538,7 +797,6 @@ impl Syntax {
 
 // the colors of an official Catppuccin flavor
 struct Palette {
-    rosewater: u32,
     pink: u32,
     mauve: u32,
     red: u32,
@@ -564,7 +822,6 @@ struct Palette {
 }
 
 const LATTE: Palette = Palette {
-    rosewater: 0xdc8a78,
     pink: 0xea76cb,
     mauve: 0x8839ef,
     red: 0xd20f39,
@@ -590,7 +847,6 @@ const LATTE: Palette = Palette {
 };
 
 const FRAPPE: Palette = Palette {
-    rosewater: 0xf2d5cf,
     pink: 0xf4b8e4,
     mauve: 0xca9ee6,
     red: 0xe78284,
@@ -616,7 +872,6 @@ const FRAPPE: Palette = Palette {
 };
 
 const MACCHIATO: Palette = Palette {
-    rosewater: 0xf4dbd6,
     pink: 0xf5bde6,
     mauve: 0xc6a0f6,
     red: 0xed8796,
@@ -642,7 +897,6 @@ const MACCHIATO: Palette = Palette {
 };
 
 const MOCHA: Palette = Palette {
-    rosewater: 0xf5e0dc,
     pink: 0xf5c2e7,
     mauve: 0xcba6f7,
     red: 0xf38ba8,
@@ -766,6 +1020,68 @@ mod tests {
         assert_eq!(theme.syntax.parameter, rgb(0x010203).into());
         assert!(!theme.syntax.italic_comments);
         assert!(Theme::parse("not [valid").is_err());
+    }
+
+    #[test]
+    fn chrome_slots_follow_the_palettes_and_are_derived_elsewhere() {
+        let mocha = Theme::catppuccin_mocha();
+        assert_eq!(mocha.crust, rgb(0x11111b).into());
+        assert_eq!(mocha.mantle, rgb(0x181825).into());
+        assert_eq!(mocha.surface0, rgb(0x313244).into());
+        assert_eq!(mocha.surface2, rgb(0x585b70).into());
+        assert_eq!(mocha.subtle_fg, rgb(0x9399b2).into());
+        assert_eq!(mocha.faint_fg, rgb(0x7f849c).into());
+        assert_eq!(mocha.prompt, rgb(0xf5c2e7).into());
+        assert_eq!(mocha.bond, rgb(0xb4befe).into());
+        assert_eq!(mocha.focus, rgb(0xcba6f7).into());
+        assert_eq!(mocha.tile_accents.rust, rgb(0xfab387).into());
+        assert_eq!(mocha.syntax.r#macro, rgb(0x94e2d5).into());
+        assert_eq!(mocha.syntax.comment, mocha.faint_fg);
+        assert_eq!(mocha.syntax.operator, mocha.subtle_fg);
+        assert_eq!(
+            Theme::by_name("catppuccin-latte").crust,
+            rgb(0xdce0e8).into()
+        );
+        // built in non Catppuccin themes derive them, crust is darker than the panels
+        let dark = Theme::dark();
+        assert_eq!(dark.mantle, dark.panel_bg);
+        assert!(dark.crust.l < dark.mantle.l);
+        assert_eq!(dark.focus, dark.accent);
+        assert!(Theme::light().crust.l < Theme::light().mantle.l);
+        for theme in [Theme::dark(), Theme::light()] {
+            assert!(theme.surface0.a == 1. && theme.tile_accents.term.a == 1.);
+        }
+    }
+
+    #[test]
+    fn user_themes_derive_what_they_leave_out() {
+        // a new background moves the derived surfaces, explicit slots stay
+        let theme = Theme::from_toml("bg = \"#101010\"\nfg = \"#f0f0f0\"\nfocus = \"#010203\"");
+        assert_ne!(theme.surface0, Theme::dark().surface0);
+        assert_eq!(theme.focus, rgb(0x010203).into());
+        assert_eq!(theme.prompt, Theme::dark().prompt);
+        let accent = Theme::from_toml("accent = \"#ff0000\"");
+        assert_eq!(accent.prompt, rgb(0xff0000).into());
+        assert_eq!(accent.tile_accents.term, rgb(0xff0000).into());
+        // on a Catppuccin base the palette slots survive unrelated overrides
+        let based = Theme::from_toml("base = \"catppuccin-mocha\"\nborder = \"#000000\"");
+        assert_eq!(based.crust, rgb(0x11111b).into());
+        let slots = Theme::from_toml(
+            "crust = \"#000001\"\ntile_accent_git = \"#000002\"\n[syntax]\nmacro = \"#000003\"",
+        );
+        assert_eq!(slots.crust, rgb(0x000001).into());
+        assert_eq!(slots.tile_accents.git, rgb(0x000002).into());
+        assert_eq!(slots.syntax.r#macro, rgb(0x000003).into());
+    }
+
+    #[test]
+    fn mixing_and_alpha() {
+        let a = rgb(0x000000).into();
+        let b = rgb(0xffffff).into();
+        assert_eq!(mix(a, b, 0.), a);
+        assert_eq!(mix(a, b, 1.), b);
+        assert_eq!(with_alpha(b, 0.5).a, 0.5);
+        assert_eq!(ring_alpha(b).a, 0.2);
     }
 
     #[test]

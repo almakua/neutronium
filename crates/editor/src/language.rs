@@ -19,6 +19,7 @@ pub enum Slot {
     Attribute,
     Tag,
     Parameter,
+    Macro,
 }
 
 impl Slot {
@@ -29,7 +30,7 @@ impl Slot {
             "text.uri" | "markup.link" => Slot::Function,
             "text.reference" => Slot::Constant,
             "string.escape" | "escape" => Slot::Operator,
-            "function.macro" => Slot::Function,
+            "function.macro" => Slot::Macro,
             "variable.parameter" => Slot::Parameter,
             _ => match name.split('.').next()? {
                 "keyword" | "conditional" | "repeat" | "include" | "exception" => Slot::Keyword,
@@ -50,6 +51,22 @@ impl Slot {
             },
         };
         Some(slot)
+    }
+}
+
+// the name of a language as the interface writes it
+pub fn display_name(name: &str) -> String {
+    match name {
+        "javascript" => "JavaScript".into(),
+        "typescript" => "TypeScript".into(),
+        "tsx" => "TSX".into(),
+        "json" | "toml" | "yaml" | "css" | "html" => name.to_uppercase(),
+        _ => {
+            let mut chars = name.chars();
+            chars.next().map_or(String::new(), |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        }
     }
 }
 
@@ -256,8 +273,11 @@ mod tests {
 
     #[test]
     fn capture_names_map_to_slots() {
+        assert_eq!(display_name("rust"), "Rust");
+        assert_eq!(display_name("javascript"), "JavaScript");
+        assert_eq!(display_name("toml"), "TOML");
         assert_eq!(Slot::from_capture("keyword.control"), Some(Slot::Keyword));
-        assert_eq!(Slot::from_capture("function.macro"), Some(Slot::Function));
+        assert_eq!(Slot::from_capture("function.macro"), Some(Slot::Macro));
         assert_eq!(Slot::from_capture("text.title"), Some(Slot::Keyword));
         assert_eq!(
             Slot::from_capture("variable.parameter"),

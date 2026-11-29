@@ -717,7 +717,7 @@ impl GitPanel {
             .gap_2()
             .p_2()
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(theme.surface0)
             .child(
                 div()
                     .key_context("CommitBox")
@@ -727,8 +727,8 @@ impl GitPanel {
                     .py_1()
                     .rounded(px(4.))
                     .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.bg)
+                    .border_color(theme.surface0)
+                    .bg(theme.mantle)
                     .overflow_hidden()
                     .child(message),
             )
@@ -831,7 +831,7 @@ impl GitPanel {
             .pl_3()
             .pr_1()
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(theme.surface0)
             .child(if busy {
                 label
                     .with_animation(
@@ -931,7 +931,7 @@ impl Render for GitPanel {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.panel_bg)
+            .bg(theme.mantle)
             .text_color(theme.fg)
             .child(self.render_toolbar(&theme, cx))
             .child(body)

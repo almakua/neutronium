@@ -68,7 +68,7 @@ pub struct LspConfig {
 #[serde(default)]
 pub struct Config {
     pub theme: String,
-    // interface font, the system font when unset
+    // interface font, JetBrains Mono when unset
     pub ui_font_family: Option<String>,
     pub font_family: String,
     pub font_size: f32,
@@ -180,7 +180,7 @@ mod tests {
     fn partial_config_keeps_defaults() {
         let config = Config::parse("font_size = 15.0");
         assert_eq!(config.font_size, 15.0);
-        assert_eq!(config.font_family, "Menlo");
+        assert_eq!(config.font_family, "JetBrains Mono");
     }
 
     #[test]

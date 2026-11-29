@@ -76,6 +76,8 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 10 done: jump labels on gs (s stays substitute), tag and argument objects text based, blockwise paste treated charwise, uppercase marks per editor, :e only existing files
 - Phase 11 done: one commit box for the active repo, `neu <dir>` from a terminal focuses or opens that folder window, LSP shared across roots only once the server is ready, removing the last root leaves a rootless window
 
+- Phase 12.1 done: fonts in `crates/theme/assets/fonts`, no rounded clipping in gpui (mantle panes bleed ~3px at the bottom corners), font size stays 13 with 1.5 line height, sidebar hidden by default
+
 ## Phase 12: UI redesign (current)
 
 Source of truth: `mockup/NEUTRONIUM_UI_SPEC.md` (values), `mockup/neutronium-full.png` and detail crops (look), `mockup/neutronium-reference.html` (exact CSS). Section numbers below (§) refer to the spec. Executed as four sub phases, each one built, reviewed and committed before the next. Deviations from the spec decided with the user:

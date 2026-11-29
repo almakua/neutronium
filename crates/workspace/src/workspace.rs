@@ -11,7 +11,7 @@ use gpui::{
     ParentElement, Pixels, Point, PromptLevel, Render, ScrollHandle, SharedString, Styled,
     Subscription, Window, actions, canvas, div, prelude::*, px, relative,
 };
-use theme::Theme;
+use theme::{Theme, metrics};
 
 use crate::{
     DraggedPaths,
@@ -98,9 +98,9 @@ impl Render for TabDragPreview {
             .px_3()
             .py_1()
             .rounded(px(4.))
-            .bg(theme.tab_active)
+            .bg(theme.mantle)
             .border_1()
-            .border_color(theme.border)
+            .border_color(theme.surface0)
             .text_sm()
             .text_color(theme.fg)
             .child(self.title.clone())
@@ -127,6 +127,8 @@ pub struct Workspace {
     pub(crate) hint: Option<Hint>,
     // cmd+p needs a root, the empty state dims it without one
     has_root: bool,
+    // the folders of the window, pane headers show paths relative to them
+    roots: Vec<PathBuf>,
 }
 
 impl Workspace {
@@ -140,9 +142,15 @@ impl Workspace {
             empty_focus: cx.focus_handle(),
             hint: None,
             has_root: false,
+            roots: Vec::new(),
         };
         window.focus(&this.empty_focus);
         this
+    }
+
+    // how many panes are showing
+    pub fn pane_count(&self) -> usize {
+        self.layout.pane_ids().len()
     }
 
     pub fn active_item(&self) -> Option<&dyn ItemHandle> {
@@ -477,9 +485,10 @@ impl Workspace {
         self.place(pane, item, false, true, window, cx);
     }
 
-    pub fn set_has_root(&mut self, has_root: bool, cx: &mut Context<Self>) {
-        if self.has_root != has_root {
-            self.has_root = has_root;
+    pub fn set_roots(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.roots != roots {
+            self.has_root = !roots.is_empty();
+            self.roots = roots;
             cx.notify();
         }
     }
@@ -973,9 +982,9 @@ impl Workspace {
         }
         let base = div()
             .absolute()
-            .bg(theme.accent.opacity(0.18))
+            .bg(theme.focus.opacity(0.18))
             .border_2()
-            .border_color(theme.accent.opacity(0.7))
+            .border_color(theme.focus.opacity(0.7))
             .rounded(px(4.));
         let shape = match zone {
             DropZone::Center => base.inset_0(),
@@ -988,8 +997,6 @@ impl Workspace {
     }
 
     fn render_pane(&self, id: PaneId, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let multi = self.layout.pane_ids().len() > 1;
-        let highlight = multi && self.layout.active() == id;
         let content = match self.layout.pane(id).and_then(|p| p.active_item()) {
             Some(item) => item.handle.to_any().into_any_element(),
             None => self.empty_state(theme, cx),
@@ -1033,17 +1040,26 @@ impl Workspace {
             )
             .child(content)
             .children(self.drop_overlay(id, theme, cx));
+        let active = self.layout.pane(id).and_then(|p| p.active_item());
+        let header =
+            crate::header::pane_header(active.map(|i| i.handle.as_ref()), &self.roots, theme, cx);
+        // a card: hairline border, rounded, no focus ring
         div()
             .id(("pane", id.0))
             .size_full()
             .flex()
             .flex_col()
             .overflow_hidden()
+            .rounded(px(metrics::PANE_RADIUS))
+            .border_1()
+            .border_color(theme.surface0)
+            .bg(theme.mantle)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| this.focus_pane(id, window, cx)),
             )
-            .child(self.render_tab_bar(id, highlight, theme, cx))
+            .child(self.render_tab_bar(id, theme, cx))
+            .child(header)
             .child(body)
             .into_any_element()
     }
@@ -1086,9 +1102,14 @@ impl Workspace {
                     .flex_none()
                     .flex()
                     .justify_center()
-                    .when(horizontal, |d| d.w(px(3.)).h_full().cursor_col_resize())
+                    .when(horizontal, |d| {
+                        d.w(px(metrics::PANES_GAP)).h_full().cursor_col_resize()
+                    })
                     .when(!horizontal, |d| {
-                        d.h(px(3.)).w_full().flex_col().cursor_row_resize()
+                        d.h(px(metrics::PANES_GAP))
+                            .w_full()
+                            .flex_col()
+                            .cursor_row_resize()
                     })
                     .group("divider")
                     .on_mouse_down(
@@ -1097,10 +1118,10 @@ impl Workspace {
                     )
                     .child(
                         div()
-                            .when(horizontal, |d| d.w(px(1.)).h_full())
-                            .when(!horizontal, |d| d.h(px(1.)).w_full())
-                            .bg(theme.border)
-                            .group_hover("divider", |s| s.bg(theme.accent)),
+                            .when(horizontal, |d| d.w(px(2.)).h_full())
+                            .when(!horizontal, |d| d.h(px(2.)).w_full())
+                            .rounded(px(1.))
+                            .group_hover("divider", |s| s.bg(theme.focus)),
                     );
 
                 div()
@@ -1147,7 +1168,7 @@ impl Render for Workspace {
         div()
             .key_context("Workspace")
             .size_full()
-            .bg(theme.bg)
+            .bg(theme.crust)
             .on_action(cx.listener(|this, _: &NewFile, window, cx| this.new_file(window, cx)))
             .on_action(
                 cx.listener(|this, _: &CloseTab, window, cx| this.request_close_active(window, cx)),

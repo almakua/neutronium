@@ -854,6 +854,14 @@ impl Item for Editor {
         Some(self.buffer.read(cx).text().line_count())
     }
 
+    fn language_name(&self, cx: &App) -> Option<String> {
+        let buffer = self.buffer.read(cx);
+        buffer
+            .syntax()
+            .language
+            .map(|l| crate::language::display_name(l.name))
+    }
+
     fn mode_text(&self, cx: &App) -> Option<String> {
         self.vim_status(cx)
     }

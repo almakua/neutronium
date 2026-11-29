@@ -61,7 +61,7 @@ pub fn text_button(
         .py_0p5()
         .rounded(px(4.))
         .border_1()
-        .border_color(theme.border)
+        .border_color(theme.surface0)
         .text_xs()
         .child(label.to_string());
     if enabled {

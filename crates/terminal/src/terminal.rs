@@ -137,6 +137,8 @@ pub struct Terminal {
     shared: Arc<Shared>,
     pid: i32,
     master_fd: i32,
+    // program name of the shell, shown in the pane header
+    shell_name: String,
     pub(crate) focus_handle: FocusHandle,
     title: Option<String>,
     cwd: PathBuf,
@@ -164,6 +166,19 @@ pub struct Terminal {
     pub(crate) find: Option<FindState>,
     pub(crate) subscriptions: Vec<Subscription>,
     _events: Task<()>,
+}
+
+// `zsh` for `/bin/zsh`, from the configured shell, $SHELL or the default
+fn shell_program_name(config: &Config) -> String {
+    let path = config
+        .terminal_shell
+        .clone()
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("SHELL").ok().filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| "/bin/zsh".into());
+    Path::new(&path)
+        .file_name()
+        .map_or(path.clone(), |n| n.to_string_lossy().into_owned())
 }
 
 // the view key of the terminal running a task, so a rerun finds it again
@@ -354,6 +369,7 @@ impl Terminal {
             .filter(|p| p.is_dir())
             .unwrap_or_else(|| PathBuf::from(&home));
         let options = Self::options(id, &cwd, task.as_ref(), &config);
+        let shell_name = shell_program_name(&config);
         let (cols, rows) = (80usize, 24usize);
         let window_size = WindowSize {
             num_lines: rows as u16,
@@ -372,6 +388,7 @@ impl Terminal {
                 shared: backend.shared,
                 pid: backend.pid,
                 master_fd: backend.master_fd,
+                shell_name,
                 focus_handle: cx.focus_handle(),
                 title: None,
                 cwd,
@@ -618,7 +635,7 @@ impl Terminal {
                 let (r, g, b) = indexed_rgb(index as u8);
                 return Rgb { r, g, b };
             }
-            257 => theme.bg,
+            257 => theme.crust,
             258 => theme.cursor,
             _ => theme.fg,
         };
@@ -1354,6 +1371,15 @@ impl Item for Terminal {
 
     fn working_dir(&self, _: &App) -> Option<PathBuf> {
         Some(self.cwd.clone())
+    }
+
+    fn pty_info(&self, _: &App) -> Option<workspace::PtyInfo> {
+        Some(workspace::PtyInfo {
+            shell: self.shell_name.clone(),
+            pid: self.pid,
+            cols: self.grid_size.0,
+            rows: self.grid_size.1,
+        })
     }
 
     fn saved(&self, _: &App) -> Option<workspace::SavedItem> {

@@ -72,6 +72,46 @@ pub fn title(roots: &[PathBuf], workspace_file: Option<&Path>) -> Option<String>
     })
 }
 
+// the path with the home folder written as `~`
+pub fn abbreviate_home(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+// what the title bar shows: the workspace name, the root path, or `root path + n` for several
+pub fn title_path(
+    roots: &[PathBuf],
+    workspace_file: Option<&Path>,
+    home: Option<&Path>,
+) -> Option<String> {
+    if workspace_file.is_some() {
+        return title(roots, workspace_file);
+    }
+    let first = abbreviate_home(roots.first()?, home);
+    Some(match roots.len() {
+        1 => first,
+        n => format!("{first} + {}", n - 1),
+    })
+}
+
+// the path parts of a file below its root, or the folder and file name when no root holds it
+pub fn breadcrumb(path: &Path, roots: &[PathBuf]) -> Vec<String> {
+    let parts = |p: &Path| -> Vec<String> {
+        p.components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect()
+    };
+    if let Some(rel) = root_for(roots, path).and_then(|root| path.strip_prefix(root).ok()) {
+        return parts(rel);
+    }
+    let all = parts(path);
+    let skip = all.len().saturating_sub(2);
+    all[skip..].to_vec()
+}
+
 // what a window's session is stored under: the workspace file, else the set of roots.
 // A single root keeps its own path, so sessions written before multi root still load
 pub fn session_key(roots: &[PathBuf], workspace_file: Option<&Path>) -> Option<PathBuf> {
@@ -108,6 +148,42 @@ pub fn same_workspace(a: (&[PathBuf], Option<&Path>), b: (&[PathBuf], Option<&Pa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_are_abbreviated_and_split() {
+        let home = Path::new("/Users/me");
+        assert_eq!(
+            abbreviate_home(Path::new("/Users/me/dev/x"), Some(home)),
+            "~/dev/x"
+        );
+        assert_eq!(abbreviate_home(Path::new("/Users/me"), Some(home)), "~");
+        assert_eq!(
+            abbreviate_home(Path::new("/Users/meow"), Some(home)),
+            "/Users/meow"
+        );
+        assert_eq!(abbreviate_home(Path::new("/opt/x"), None), "/opt/x");
+        let roots = vec![
+            PathBuf::from("/Users/me/dev/x"),
+            PathBuf::from("/Users/me/dev/y"),
+        ];
+        assert_eq!(
+            title_path(&roots[..1], None, Some(home)).unwrap(),
+            "~/dev/x"
+        );
+        assert_eq!(title_path(&roots, None, Some(home)).unwrap(), "~/dev/x + 1");
+        let file = Path::new("/Users/me/work.neutronium");
+        assert_eq!(title_path(&roots, Some(file), Some(home)).unwrap(), "work");
+        assert_eq!(title_path(&[], None, Some(home)), None);
+        assert_eq!(
+            breadcrumb(Path::new("/Users/me/dev/x/src/term/osc.rs"), &roots),
+            ["src", "term", "osc.rs"]
+        );
+        assert_eq!(
+            breadcrumb(Path::new("/tmp/a/b/c.txt"), &roots),
+            ["b", "c.txt"]
+        );
+        assert_eq!(breadcrumb(Path::new("c.txt"), &[]), ["c.txt"]);
+    }
 
     fn paths(list: &[&str]) -> Vec<PathBuf> {
         list.iter().map(PathBuf::from).collect()

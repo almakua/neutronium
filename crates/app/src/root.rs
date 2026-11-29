@@ -20,8 +20,7 @@ use git_ui::{
 use gpui::{
     AnimationExt, AnyView, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement,
     IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions,
-    Pixels, Render, StatefulInteractiveElement, Styled, Subscription, Window, WindowControlArea,
-    div, prelude::*, px,
+    Pixels, Render, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::*, px,
 };
 use ipc::{Mode, PathSpec, Request, Response};
 use search_ui::{
@@ -29,7 +28,7 @@ use search_ui::{
     PaletteEvent, SearchEvent, SearchPanel, ThemePicker, ThemePickerEvent,
 };
 use terminal::{OpenPath, Terminal};
-use theme::{Config, SidebarPosition, Theme};
+use theme::{Config, SidebarPosition, Theme, metrics};
 use workspace::SavedItem;
 use workspace::{
     Axis, DropZone, ItemFactory, ItemHandle, Open, PaneId, PathTints, Workspace, WorkspaceEvent,
@@ -47,10 +46,10 @@ use crate::{
     windows::{self, WindowTarget},
 };
 
+mod chrome;
 mod runner;
 
-const TITLEBAR_HEIGHT: f32 = 36.;
-const STATUSBAR_HEIGHT: f32 = 24.;
+const STATUSBAR_HEIGHT: f32 = theme::metrics::STATUSBAR_H;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SidebarTab {
@@ -359,7 +358,7 @@ impl Root {
         }
         self.setup_runner(window, cx);
         self.workspace
-            .update(cx, |ws, cx| ws.set_has_root(!roots.is_empty(), cx));
+            .update(cx, |ws, cx| ws.set_roots(roots.clone(), cx));
         let owner = cx.entity_id();
         if let Some(store) = &self.lsp {
             store.update(cx, |store, cx| store.set_roots(owner, roots.clone(), cx));
@@ -1006,9 +1005,9 @@ impl Root {
                     .gap_2()
                     .px_3()
                     .py_1()
-                    .bg(theme.panel_bg)
+                    .bg(theme.mantle)
                     .border_t_1()
-                    .border_color(theme.border)
+                    .border_color(theme.surface0)
                     .text_xs()
                     .text_color(theme.diag_warning)
                     .child(div().flex_1().min_w_0().overflow_hidden().child(text))
@@ -2083,37 +2082,6 @@ impl Root {
         .detach();
     }
 
-    fn titlebar(&self, theme: &Theme, cx: &Context<Self>) -> impl IntoElement {
-        let title = self.title(cx);
-        let branch = self
-            .active_git(cx)
-            .and_then(|git| git.read(cx).head.branch.clone());
-        div()
-            .flex_none()
-            .h(px(TITLEBAR_HEIGHT))
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.tab_inactive)
-            .border_b_1()
-            .border_color(theme.border)
-            .text_sm()
-            .text_color(theme.muted_fg)
-            .window_control_area(WindowControlArea::Drag)
-            // the fillers are the empty area, so the title and branch ignore double clicks
-            .child(filler("titlebar-left"))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(title)
-                    .children(branch.map(|b| div().text_xs().opacity(0.7).child(b))),
-            )
-            .child(filler("titlebar-right"))
-    }
-
     fn sidebar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let width = self.sidebar_width;
         let git_panel = self
@@ -2155,7 +2123,7 @@ impl Root {
                         .py_1()
                         .rounded(px(4.))
                         .border_1()
-                        .border_color(theme.border)
+                        .border_color(theme.surface0)
                         .cursor_pointer()
                         .text_color(theme.fg)
                         .hover(|s| s.bg(theme.hover))
@@ -2166,35 +2134,51 @@ impl Root {
                 )
                 .into_any_element(),
         };
-        let right = self.sidebar_position == SidebarPosition::Right;
-        div()
-            .relative()
+        // a pane card, the gap beside it is the resize handle
+        let card = div()
             .flex_none()
             .w(width)
             .h_full()
-            .when(right, |d| d.border_l_1())
-            .when(!right, |d| d.border_r_1())
-            .border_color(theme.border)
             .flex()
             .flex_col()
+            .overflow_hidden()
+            .rounded(px(metrics::PANE_RADIUS))
+            .border_1()
+            .border_color(theme.surface0)
+            .bg(theme.mantle)
             .child(self.sidebar_tabs(theme, cx))
-            .child(div().flex_1().min_h_0().child(body))
+            .child(div().flex_1().min_h_0().child(body));
+        let handle = div()
+            .id("sidebar-resize")
+            .flex_none()
+            .flex()
+            .justify_center()
+            .w(px(metrics::PANES_GAP))
+            .h_full()
+            .cursor_col_resize()
+            .group("sidebar-resize")
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.resizing = true),
+            )
             .child(
                 div()
-                    .id("sidebar-resize")
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .when(right, |d| d.left_0())
-                    .when(!right, |d| d.right_0())
-                    .w(px(4.))
-                    .cursor_col_resize()
-                    .hover(|s| s.bg(theme.accent.opacity(0.5)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, _| this.resizing = true),
-                    ),
-            )
+                    .w(px(2.))
+                    .h_full()
+                    .rounded(px(1.))
+                    .group_hover("sidebar-resize", |s| s.bg(theme.focus)),
+            );
+        let (before, after) = match self.sidebar_position {
+            SidebarPosition::Right => (Some(handle), None),
+            SidebarPosition::Left => (None, Some(handle)),
+        };
+        div()
+            .flex_none()
+            .h_full()
+            .flex()
+            .children(before)
+            .child(card)
+            .children(after)
     }
 
     fn sidebar_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -2258,7 +2242,7 @@ impl Root {
             .gap_1()
             .px_2()
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(theme.surface0)
             .child(tab(
                 "tab-files",
                 "icons/files.svg",
@@ -2402,9 +2386,9 @@ impl Root {
                     .gap_2()
                     .px_3()
                     .py_1()
-                    .bg(theme.panel_bg)
+                    .bg(theme.mantle)
                     .border_t_1()
-                    .border_color(theme.border)
+                    .border_color(theme.surface0)
                     .text_xs()
                     .text_color(if *error { theme.diag_error } else { theme.fg })
                     .child(
@@ -2501,7 +2485,7 @@ impl Root {
                         .child(
                             div()
                                 .text_color(if errors > 0 { theme.diag_error } else { muted })
-                                .child(format!("\u{25cf} {errors}")),
+                                .child(crate::status::errors_label(errors)),
                         )
                         .child(
                             div()
@@ -2547,9 +2531,9 @@ impl Root {
                 .gap_2()
                 .px_3()
                 .py_1()
-                .bg(theme.panel_bg)
+                .bg(theme.mantle)
                 .border_t_1()
-                .border_color(theme.border)
+                .border_color(theme.surface0)
                 .text_xs()
                 .text_color(if notice.error {
                     theme.git_deleted
@@ -2636,55 +2620,15 @@ impl Root {
         self.workspace
             .update(cx, |ws, cx| ws.open_item(item, Open::Tab, true, window, cx));
     }
-
-    fn statusbar(&self, theme: &Theme, cx: &Context<Self>) -> impl IntoElement {
-        let item = self.workspace.read(cx).active_item();
-        let mode = item.and_then(|i| i.mode_text(cx));
-        let path = item.map_or(String::new(), |i| {
-            i.path(cx)
-                .map_or("untitled".to_string(), |p| p.display().to_string())
-        });
-        let position = item
-            .and_then(|i| i.cursor_position(cx))
-            .map(|(line, col)| format!("{line}:{col}"))
-            .unwrap_or_default();
-        div()
-            .flex_none()
-            .h(px(STATUSBAR_HEIGHT))
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_between()
-            .px_3()
-            .bg(theme.panel_bg)
-            .border_t_1()
-            .border_color(theme.border)
-            .text_xs()
-            .text_color(theme.muted_fg)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .children(mode.map(|text| {
-                        div()
-                            .text_color(theme.accent)
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(text)
-                    }))
-                    .children(self.git_status_items(theme, cx))
-                    .children(self.lsp_status_items(theme, cx))
-                    .child(path),
-            )
-            .child(position)
-    }
 }
 
 // width of a sidebar whose inner edge is dragged to `x`
 fn sidebar_width_at(x: Pixels, window: Pixels, position: SidebarPosition) -> Pixels {
+    // the card sits inside the window padding, and the handle is half the gap wide
+    let edge = px(metrics::PANES_PAD + metrics::PANES_GAP / 2.);
     let width = match position {
-        SidebarPosition::Left => x,
-        SidebarPosition::Right => window - x,
+        SidebarPosition::Left => x - edge,
+        SidebarPosition::Right => window - x - edge,
     };
     width.clamp(px(MIN_SIDEBAR), px(MAX_SIDEBAR))
 }
@@ -2704,7 +2648,8 @@ impl Render for Root {
         let ui_font = cx
             .try_global::<Config>()
             .and_then(|c| c.ui_font_family.clone())
-            .filter(|f| !f.is_empty());
+            .filter(|f| !f.is_empty())
+            .unwrap_or_else(theme::fonts::default_mono_family);
         let sidebar = self.sidebar_visible.then(|| self.sidebar(&theme, cx));
         let on_right = self.sidebar_position == SidebarPosition::Right;
         let (sidebar_left, sidebar_right) = match sidebar {
@@ -2723,9 +2668,9 @@ impl Render for Root {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.bg)
+            .bg(theme.crust)
             .text_color(theme.fg)
-            .when_some(ui_font, |d, family| d.font_family(family))
+            .font_family(ui_font)
             .map(theme::fonts::inherit_symbols)
             .on_action(cx.listener(Self::open_dialog))
             .on_action(cx.listener(Self::open_folder))
@@ -2793,6 +2738,7 @@ impl Render for Root {
                     .flex_1()
                     .min_h_0()
                     .flex()
+                    .p(px(metrics::PANES_PAD))
                     .children(sidebar_left)
                     .child(
                         div()
@@ -2819,11 +2765,11 @@ mod tests {
     #[test]
     fn resize_mirrors_for_the_right_side() {
         let window = px(1000.);
-        let left = sidebar_width_at(px(300.), window, SidebarPosition::Left);
+        let left = sidebar_width_at(px(312.), window, SidebarPosition::Left);
         assert_eq!(left, px(300.));
-        let right = sidebar_width_at(px(700.), window, SidebarPosition::Right);
+        let right = sidebar_width_at(px(688.), window, SidebarPosition::Right);
         assert_eq!(right, px(300.));
-        let clamped = sidebar_width_at(px(990.), window, SidebarPosition::Right);
+        let clamped = sidebar_width_at(px(985.), window, SidebarPosition::Right);
         assert_eq!(clamped, px(MIN_SIDEBAR));
     }
 

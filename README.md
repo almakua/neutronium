@@ -16,7 +16,7 @@ The argument can be a file or a folder. Config is read from `~/.config/neutroniu
 theme = "catppuccin-mocha"       # see Themes
 ui_font_family = "SF Pro Text"   # optional, defaults to the system font
 sidebar_position = "left"        # or "right", cmd+alt+b overrides it and is remembered
-font_family = "Menlo"            # defaults to the first installed Nerd Font Mono (JetBrainsMono, Hack, FiraCode, MesloLGS), else Menlo
+font_family = "Menlo"            # defaults to the bundled JetBrains Mono
 font_size = 13.0
 soft_wrap = false
 terminal_font_family = "Menlo"   # optional, defaults to font_family
@@ -342,7 +342,7 @@ Theme slots: `vim_label_bg`, `vim_label_fg`
 
 The default theme uses the [Catppuccin](https://github.com/catppuccin/catppuccin) Mocha palette (MIT)
 
-The bundled `Symbols Nerd Font Mono` from [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) (MIT, license in `crates/theme/assets/fonts`) is a fallback for every text, so icons and powerline glyphs render with any font
+The bundled `Symbols Nerd Font Mono` from [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) (MIT, license in `crates/theme/assets/fonts`) is a fallback for every text, so icons and powerline glyphs render with any font. JetBrains Mono and Space Grotesk (OFL, licenses in the same folder) are bundled too
 
 ## Checks
 

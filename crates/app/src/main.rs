@@ -1,10 +1,12 @@
 mod keymap;
+mod logo;
 mod reload;
 mod root;
 mod routing;
 mod session;
 mod settings;
 mod state;
+mod status;
 mod tests_panel;
 mod windows;
 

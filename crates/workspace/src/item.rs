@@ -25,6 +25,16 @@ pub enum ItemStatus {
     Failed(i32),
 }
 
+// what the title of a terminal's pane and the status bar say about its process
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PtyInfo {
+    // program name of the shell, like `zsh`
+    pub shell: String,
+    pub pid: i32,
+    pub cols: usize,
+    pub rows: usize,
+}
+
 // something a pane can show, rendered through gpui `Render`
 pub trait Item: Render + Focusable + Sized {
     fn title(&self, cx: &App) -> SharedString;
@@ -63,6 +73,16 @@ pub trait Item: Render + Focusable + Sized {
 
     // the editing mode line shown in the status bar, such as vim's mode
     fn mode_text(&self, _cx: &App) -> Option<String> {
+        None
+    }
+
+    // the process behind a terminal
+    fn pty_info(&self, _cx: &App) -> Option<PtyInfo> {
+        None
+    }
+
+    // the language of a file, as the status bar names it
+    fn language_name(&self, _cx: &App) -> Option<String> {
         None
     }
 
@@ -147,6 +167,8 @@ pub trait ItemHandle {
     fn selected_text(&self, cx: &App) -> Option<String>;
     fn line_count(&self, cx: &App) -> Option<usize>;
     fn mode_text(&self, cx: &App) -> Option<String>;
+    fn pty_info(&self, cx: &App) -> Option<PtyInfo>;
+    fn language_name(&self, cx: &App) -> Option<String>;
     fn view_key(&self, cx: &App) -> Option<String>;
     fn working_dir(&self, cx: &App) -> Option<PathBuf>;
     fn origin_id(&self, cx: &App) -> Option<u64>;
@@ -207,6 +229,14 @@ impl<T: Item + 'static> ItemHandle for Entity<T> {
 
     fn mode_text(&self, cx: &App) -> Option<String> {
         self.read(cx).mode_text(cx)
+    }
+
+    fn pty_info(&self, cx: &App) -> Option<PtyInfo> {
+        self.read(cx).pty_info(cx)
+    }
+
+    fn language_name(&self, cx: &App) -> Option<String> {
+        self.read(cx).language_name(cx)
     }
 
     fn view_key(&self, cx: &App) -> Option<String> {

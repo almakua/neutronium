@@ -539,7 +539,7 @@ impl DiffView {
                 .justify_center()
                 .gap_1()
                 .cursor_pointer()
-                .bg(theme.panel_bg)
+                .bg(theme.mantle)
                 .text_color(theme.muted_fg)
                 .hover(|s| s.text_color(theme.fg))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -647,7 +647,7 @@ impl DiffView {
                     row.left,
                     old_cell,
                 ))
-                .child(div().flex_none().w(px(1.)).h_full().bg(theme.border))
+                .child(div().flex_none().w(px(1.)).h_full().bg(theme.surface0))
                 .child(half(
                     added_bg.then_some(theme.diff_added_bg),
                     row.right.is_none(),
@@ -682,9 +682,9 @@ impl DiffView {
             .gap_1()
             .px_1()
             .rounded(px(4.))
-            .bg(theme.panel_bg)
+            .bg(theme.mantle)
             .border_1()
-            .border_color(theme.border);
+            .border_color(theme.surface0);
         match self.mode {
             DiffMode::Unstaged => {
                 let label = if self.untracked() {
@@ -750,8 +750,8 @@ impl DiffView {
             .gap_2()
             .px_3()
             .border_b_1()
-            .border_color(theme.border)
-            .bg(theme.panel_bg)
+            .border_color(theme.surface0)
+            .bg(theme.mantle)
             .text_xs()
             .child(
                 div()
@@ -967,7 +967,7 @@ impl Render for DiffView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.bg)
+            .bg(theme.mantle)
             .text_color(theme.fg)
             .font_family(config.font_family.clone())
             .text_size(size)

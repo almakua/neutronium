@@ -292,7 +292,7 @@ impl Editor {
             .id(("gutter-marker", line))
             .absolute()
             .top_0()
-            .left_0()
+            .right_0()
             .w(px(8.))
             .h(lh)
             .cursor_pointer()
@@ -317,15 +317,7 @@ impl Editor {
                 .into_any_element()
         } else {
             marker
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(px(2.))
-                        .w(px(3.))
-                        .h(lh)
-                        .bg(color),
-                )
+                .child(div().absolute().top_0().right_0().w(px(3.)).h(lh).bg(color))
                 .into_any_element()
         })
     }
@@ -352,7 +344,7 @@ impl Editor {
                 .py_0p5()
                 .rounded(px(4.))
                 .border_1()
-                .border_color(theme.border)
+                .border_color(theme.surface0)
                 .text_xs()
                 .cursor_pointer()
                 .hover(|s| s.bg(theme.hover))
@@ -380,8 +372,8 @@ impl Editor {
                 .max_w(px(640.))
                 .rounded(px(6.))
                 .border_1()
-                .border_color(theme.border)
-                .bg(theme.panel_bg)
+                .border_color(theme.surface0)
+                .bg(theme.mantle)
                 .shadow_md()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
@@ -390,7 +382,7 @@ impl Editor {
                         .gap_2()
                         .p_1()
                         .border_b_1()
-                        .border_color(theme.border)
+                        .border_color(theme.surface0)
                         .child(
                             button("hunk-revert", "Revert").on_click(
                                 cx.listener(move |this, _, _, cx| this.revert_hunk(ix, cx)),

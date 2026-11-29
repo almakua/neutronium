@@ -237,7 +237,7 @@ impl Editor {
             .max_h(max_h)
             .overflow_y_scroll()
             .p(px(8.))
-            .rounded(px(6.))
+            .rounded(px(8.))
             .border_1()
             .border_color(theme.popover_border)
             .bg(theme.popover_bg)

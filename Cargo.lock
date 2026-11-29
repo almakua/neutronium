@@ -7500,6 +7500,7 @@ name = "workspace"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "roots",
  "serde",
  "serde_json",
  "theme",

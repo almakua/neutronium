@@ -440,6 +440,16 @@ impl LspStore {
             .or_else(|| self.docs.keys().find_map(|id| self.handle(*id)))
     }
 
+    // the server of a buffer's language, if one is configured for it
+    pub fn server_of(&self, buffer: EntityId) -> Option<ServerStatus> {
+        let server = self.servers.get(&self.docs.get(&buffer)?.key)?;
+        Some(ServerStatus {
+            name: server.name.clone(),
+            state: server.state,
+            busy: server.progress.last().map(|(_, label)| label.clone()),
+        })
+    }
+
     pub fn diagnostics(&self, buffer: EntityId) -> &[Diag] {
         self.docs.get(&buffer).map_or(&[], |d| d.diags.as_slice())
     }

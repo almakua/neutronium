@@ -233,7 +233,7 @@ impl Editor {
                 .max_w(px(640.))
                 .px(px(8.))
                 .py(px(5.))
-                .rounded(px(6.))
+                .rounded(px(8.))
                 .border_1()
                 .border_color(theme.popover_border)
                 .bg(theme.popover_bg)

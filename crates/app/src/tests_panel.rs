@@ -262,7 +262,7 @@ impl TestsPanel {
                     None => "other".into(),
                 };
                 let run = file.clone();
-                base.bg(theme.panel_bg)
+                base.bg(theme.mantle)
                     .text_color(theme.fg)
                     .child(div().flex_1().min_w_0().overflow_hidden().child(label))
                     .child(
@@ -446,7 +446,7 @@ impl Render for TestsPanel {
                     .flex_1()
                     .min_h_0()
                     .border_t_1()
-                    .border_color(theme.border)
+                    .border_color(theme.surface0)
                     .child(
                         uniform_list("test-rows", count, list)
                             .size_full()

@@ -45,6 +45,29 @@ pub struct Sections {
     pub changes: Vec<Entry>,
 }
 
+impl Sections {
+    // files that differ from HEAD, as (modified or deleted, added or untracked)
+    pub fn counts(&self) -> (usize, usize) {
+        let (mut modified, mut added) = (Vec::new(), Vec::new());
+        for entry in self
+            .conflicts
+            .iter()
+            .chain(&self.staged)
+            .chain(&self.changes)
+        {
+            match entry.change {
+                Change::Added | Change::Untracked => added.push(&entry.path),
+                _ => modified.push(&entry.path),
+            }
+        }
+        for list in [&mut modified, &mut added] {
+            list.sort();
+            list.dedup();
+        }
+        (modified.len(), added.len())
+    }
+}
+
 pub fn sections(status: &RepoStatus) -> Sections {
     let mut out = Sections::default();
     for entry in &status.entries {
@@ -407,6 +430,22 @@ mod tests {
 
     use crate::testing::{fixture, git, init_theme, settle};
     use gpui::TestAppContext;
+
+    #[test]
+    fn counts_files_once_per_kind() {
+        let status = RepoStatus {
+            workdir: "/w".into(),
+            entries: vec![
+                entry("a", None, Some(Change::Modified)),
+                entry("a", Some(Change::Modified), None),
+                entry("b", Some(Change::Added), None),
+                entry("c", None, Some(Change::Untracked)),
+                entry("d", None, Some(Change::Deleted)),
+            ],
+        };
+        assert_eq!(sections(&status).counts(), (2, 2));
+        assert_eq!(Sections::default().counts(), (0, 0));
+    }
 
     #[gpui::test]
     async fn push_fetch_pull_and_errors_reach_the_model(cx: &mut TestAppContext) {

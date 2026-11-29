@@ -65,7 +65,7 @@ impl Default for State {
             recent_workspaces: Vec::new(),
             hide_ignored: false,
             sidebar_width: 260.,
-            sidebar_visible: true,
+            sidebar_visible: false,
             sidebar_position: None,
             recent_files: Vec::new(),
             recent_commands: Vec::new(),
@@ -165,7 +165,7 @@ mod tests {
     #[test]
     fn defaults_and_partial_files() {
         let state = State::parse("{\"hide_ignored\": true}");
-        assert!(state.hide_ignored && state.sidebar_visible);
+        assert!(state.hide_ignored && !state.sidebar_visible);
         assert_eq!(state.sidebar_width, 260.);
         assert_eq!(State::parse("nope"), State::default());
     }

@@ -191,8 +191,8 @@ impl SettingsView {
                     .flex_col()
                     .rounded(px(6.))
                     .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.panel_bg)
+                    .border_color(theme.surface0)
+                    .bg(theme.mantle)
                     .children(rows),
             )
             .into_any_element()
@@ -207,7 +207,7 @@ impl SettingsView {
             .px_3()
             .py_2()
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(theme.surface0)
             .child(
                 div()
                     .w(px(LABEL_WIDTH))
@@ -252,7 +252,7 @@ impl SettingsView {
             .rounded_full()
             .bg(track)
             .border_1()
-            .border_color(theme.border)
+            .border_color(theme.surface0)
             .relative()
             .on_click(cx.listener(move |this, _, _, cx| this.write(key, Setting::Bool(!on), cx)))
             .child(
@@ -286,7 +286,7 @@ impl SettingsView {
                 .justify_center()
                 .rounded(px(4.))
                 .border_1()
-                .border_color(theme.border)
+                .border_color(theme.surface0)
                 .text_color(theme.fg)
                 .hover(|s| s.bg(theme.hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -373,7 +373,7 @@ impl SettingsView {
                     .justify_between()
                     .rounded(px(4.))
                     .border_1()
-                    .border_color(theme.border)
+                    .border_color(theme.surface0)
                     .text_sm()
                     .text_color(theme.fg)
                     .hover(|s| s.bg(theme.hover))
@@ -399,8 +399,8 @@ impl SettingsView {
                         .p_1()
                         .rounded(px(4.))
                         .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.bg)
+                        .border_color(theme.surface0)
+                        .bg(theme.mantle)
                         .children(list),
                 )
             })
@@ -664,7 +664,7 @@ impl Render for SettingsView {
             .track_focus(&self.focus)
             .size_full()
             .overflow_y_scroll()
-            .bg(theme.bg)
+            .bg(theme.mantle)
             .text_color(theme.fg)
             .child(
                 div()
@@ -688,7 +688,7 @@ impl Render for SettingsView {
                                     .py_1()
                                     .rounded(px(4.))
                                     .border_1()
-                                    .border_color(theme.border)
+                                    .border_color(theme.surface0)
                                     .text_sm()
                                     .hover(|s| s.bg(theme.hover))
                                     .on_click(cx.listener(|_, _, _, cx| {

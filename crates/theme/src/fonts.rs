@@ -1,4 +1,4 @@
-use std::{borrow::Cow, sync::OnceLock};
+use std::borrow::Cow;
 
 use gpui::{App, Font, FontFallbacks, font};
 
@@ -6,40 +6,38 @@ pub const SYMBOLS_FAMILY: &str = "Symbols Nerd Font Mono";
 
 const SYMBOLS_TTF: &[u8] = include_bytes!("../assets/fonts/SymbolsNerdFontMono-Regular.ttf");
 
-// first installed wins, Menlo ships with macOS
-const PREFERRED_MONO: [&str; 4] = [
-    "JetBrainsMono Nerd Font Mono",
-    "Hack Nerd Font Mono",
-    "FiraCode Nerd Font Mono",
-    "MesloLGS Nerd Font Mono",
+// the bundled families: the default for every text, and the display face of wordmark and badges
+pub const MONO_FAMILY: &str = "JetBrains Mono";
+pub const DISPLAY_FAMILY: &str = "Space Grotesk";
+
+const BUNDLED: [&[u8]; 6] = [
+    SYMBOLS_TTF,
+    include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Italic.ttf"),
+    include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf"),
 ];
-const FALLBACK_MONO: &str = "Menlo";
 
-static DEFAULT_MONO: OnceLock<String> = OnceLock::new();
-
-pub fn pick_default_mono(installed: &[String]) -> String {
-    PREFERRED_MONO
-        .iter()
-        .find(|name| installed.iter().any(|f| f == *name))
-        .unwrap_or(&FALLBACK_MONO)
-        .to_string()
-}
-
-// registers the bundled symbols font and detects the default monospace family, once at startup
+// registers the bundled fonts, once at startup
 pub fn init(cx: &mut App) {
-    let text_system = cx.text_system();
-    if let Err(err) = text_system.add_fonts(vec![Cow::Borrowed(SYMBOLS_TTF)]) {
-        eprintln!("symbols font not loaded: {err}");
+    let fonts = BUNDLED.iter().map(|ttf| Cow::Borrowed(*ttf)).collect();
+    if let Err(err) = cx.text_system().add_fonts(fonts) {
+        eprintln!("bundled fonts not loaded: {err}");
     }
-    let _ = DEFAULT_MONO.set(pick_default_mono(&text_system.all_font_names()));
 }
 
 // the monospace family used when the config does not name one
 pub fn default_mono_family() -> String {
-    DEFAULT_MONO
-        .get()
-        .cloned()
-        .unwrap_or_else(|| FALLBACK_MONO.to_string())
+    MONO_FAMILY.to_string()
+}
+
+// Space Grotesk bold, for the wordmark and the symbols of badges
+pub fn display_font() -> Font {
+    Font {
+        weight: gpui::FontWeight::BOLD,
+        ..font(DISPLAY_FAMILY)
+    }
 }
 
 pub fn fallbacks() -> FontFallbacks {
@@ -64,17 +62,10 @@ pub fn inherit_symbols<E: gpui::Styled>(mut el: E) -> E {
 mod tests {
     use super::*;
 
-    fn names(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
-    }
-
     #[test]
-    fn default_family_resolution_order() {
-        assert_eq!(pick_default_mono(&names(&["Arial"])), "Menlo");
-        let both = names(&["Hack Nerd Font Mono", "FiraCode Nerd Font Mono"]);
-        assert_eq!(pick_default_mono(&both), "Hack Nerd Font Mono");
-        let all = names(&["MesloLGS Nerd Font Mono", "JetBrainsMono Nerd Font Mono"]);
-        assert_eq!(pick_default_mono(&all), "JetBrainsMono Nerd Font Mono");
+    fn default_family_is_the_bundled_mono() {
+        assert_eq!(default_mono_family(), "JetBrains Mono");
+        assert!(BUNDLED.iter().all(|ttf| !ttf.is_empty()));
     }
 
     #[test]
@@ -82,6 +73,5 @@ mod tests {
         let f = with_symbols("Menlo");
         assert_eq!(f.family.as_ref(), "Menlo");
         assert_eq!(f.fallbacks.unwrap().fallback_list(), [SYMBOLS_FAMILY]);
-        assert!(!SYMBOLS_TTF.is_empty());
     }
 }

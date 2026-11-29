@@ -6,7 +6,7 @@ use gpui::{
     Pixels, Render, ScrollWheelEvent, Styled, StyledText, TouchPhase, Window, canvas, div,
     prelude::*, px, uniform_list,
 };
-use theme::{Syntax as SyntaxColors, Theme};
+use theme::{Syntax as SyntaxColors, Theme, metrics};
 
 use crate::{
     Editor, Text, brackets,
@@ -15,6 +15,11 @@ use crate::{
     scroll_lock::Axis,
     wrap::{char_width, display_width},
 };
+
+// room for diagnostic and test marks left of the numbers
+const MARK_ROOM: f32 = 20.;
+// blank space between the gutter and the code
+pub(crate) const CODE_PAD: f32 = 14.;
 
 pub(crate) struct HighlightCache {
     version: u64,
@@ -39,6 +44,7 @@ pub(crate) fn slot_color(colors: &SyntaxColors, slot: Slot) -> Hsla {
         Slot::Attribute => colors.attribute,
         Slot::Tag => colors.tag,
         Slot::Parameter => colors.parameter,
+        Slot::Macro => colors.r#macro,
     }
 }
 
@@ -306,6 +312,12 @@ impl Editor {
             ..Default::default()
         };
 
+        // the visible gutter, the code padding comes after it
+        let gutter = if self.mini.is_some() {
+            px(0.)
+        } else {
+            self.gutter_w - px(CODE_PAD)
+        };
         let mut rows = Vec::with_capacity(range.len());
         for row in range {
             let (line, sub) = self.wrap.row_to_line(row);
@@ -531,6 +543,11 @@ impl Editor {
             }
 
             let mini = self.mini.is_some();
+            let error_line = diags.iter().any(|d| {
+                d.severity == crate::intel::Severity::Error
+                    && d.range.start <= line_end
+                    && d.range.end.max(d.range.start + 1) > line_start
+            });
             let number = (sub == 0 && !mini).then(|| (line + 1).to_string());
             let marker = if sub == 0 && !mini {
                 self.gutter_marker(line, &theme, cx)
@@ -552,18 +569,17 @@ impl Editor {
                     .h(lh)
                     .w_full()
                     .flex()
-                    .when(current_line && !mini, |d| d.bg(theme.hover))
                     .child(
                         div()
                             .relative()
                             .flex_none()
-                            .w(self.gutter_w)
-                            .pr_4()
+                            .w(gutter)
+                            .pr(px(10.))
                             .text_right()
                             .text_color(if current_line {
-                                theme.accent
+                                theme.fg
                             } else {
-                                theme.muted_fg
+                                theme.faint_fg
                             })
                             .children(number)
                             .children(marker)
@@ -572,11 +588,26 @@ impl Editor {
                     )
                     .child(
                         div()
-                            .relative()
                             .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .children(layers),
+                            .h_full()
+                            .flex()
+                            .when(current_line && !mini, |d| {
+                                d.bg(theme::with_alpha(theme.surface0, 0.53))
+                            })
+                            .when(error_line, |d| {
+                                d.bg(theme::with_alpha(theme.diag_error, 0.15))
+                            })
+                            .child(div().flex_none().w(self.gutter_w - gutter))
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .overflow_hidden()
+                                    .children(layers),
+                            ),
                     )
                     .into_any_element(),
             );
@@ -615,11 +646,13 @@ impl Render for Editor {
             .unwrap_or(px(8.));
         self.line_height = (self.font_size * 1.5).round();
         let text = self.text(cx);
-        let digits = text.line_count().to_string().len().max(3);
+        let digits = text.line_count().to_string().len().max(2);
         self.gutter_w = if self.mini.is_some() {
             px(4.)
         } else {
-            self.char_w * digits as f32 + px(56.)
+            // numbers, 10 right padding and room for marks, then the padding before the code
+            (self.char_w * digits as f32 + px(10. + MARK_ROOM)).max(px(metrics::GUTTER_W))
+                + px(CODE_PAD)
         };
 
         let cols = if self.soft_wrap {
@@ -666,6 +699,8 @@ impl Render for Editor {
                 .child(hint)
         });
 
+        let is_mini = self.mini.is_some();
+        let problems_bar = (!is_mini).then(|| self.render_problems_bar(&theme, cx));
         let body = div()
             .key_context(body_context)
             .track_focus(&self.focus_handle)
@@ -729,6 +764,17 @@ impl Render for Editor {
                 .absolute()
                 .size_full(),
             )
+            .when(!is_mini, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(self.gutter_w - px(CODE_PAD))
+                        .bg(theme.crust),
+                )
+            })
             .child(
                 uniform_list("lines", rows, list)
                     .size_full()
@@ -748,10 +794,11 @@ impl Render for Editor {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.bg)
+            .bg(if is_mini { theme.crust } else { theme.mantle })
             .text_color(theme.fg)
             .children(find_bar)
-            .child(body);
+            .child(body)
+            .children(problems_bar);
         let root = root.on_action(cx.listener(|this, _: &crate::actions::Save, _, cx| {
             if this.mini.is_none() {
                 this.save_task(cx).detach();

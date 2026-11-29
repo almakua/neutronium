@@ -621,7 +621,7 @@ impl SearchPanel {
                 .px_2()
                 .rounded_full()
                 .border_1()
-                .border_color(if active { theme.accent } else { theme.border })
+                .border_color(if active { theme.accent } else { theme.surface0 })
                 .when(active, |d| d.bg(theme.accent.opacity(0.2)))
                 .text_xs()
                 .text_color(if active { theme.fg } else { theme.muted_fg })
@@ -751,7 +751,7 @@ impl SearchPanel {
                                         .justify_center()
                                         .size(px(18.))
                                         .rounded(px(3.))
-                                        .hover(|s| s.bg(theme.border))
+                                        .hover(|s| s.bg(theme.surface0))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             cx.stop_propagation();
                                             this.confirm_replace(Some(i), window, cx)
@@ -770,7 +770,7 @@ impl SearchPanel {
                             .flex_none()
                             .px_1()
                             .rounded_full()
-                            .bg(theme.border)
+                            .bg(theme.surface0)
                             .text_color(theme.fg)
                             .child(count.to_string()),
                     )
@@ -1061,7 +1061,7 @@ impl Render for SearchPanel {
                     .flex_1()
                     .min_h_0()
                     .border_t_1()
-                    .border_color(theme.border)
+                    .border_color(theme.surface0)
                     .on_action(cx.listener(|this, _: &SelectNextResult, window, cx| {
                         this.step(true, window, cx)
                     }))

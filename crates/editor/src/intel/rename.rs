@@ -187,7 +187,7 @@ impl Editor {
                 .left((origin.x - px(6.)).max(px(0.)))
                 .top(origin.y + self.line_height + px(2.))
                 .p(px(4.))
-                .rounded(px(6.))
+                .rounded(px(8.))
                 .border_1()
                 .border_color(theme.accent)
                 .bg(theme.popover_bg)

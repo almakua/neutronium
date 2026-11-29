@@ -80,7 +80,7 @@ impl Palette<'_> {
                 match name {
                     NamedColor::Foreground | NamedColor::BrightForeground => self.theme.fg,
                     NamedColor::DimForeground => self.theme.fg.opacity(0.7),
-                    NamedColor::Background => self.theme.bg,
+                    NamedColor::Background => self.theme.crust,
                     NamedColor::Cursor => self.theme.cursor,
                     _ if index < 16 => self.theme.ansi[index],
                     // dim colors follow the DimBlack..DimWhite block after the cursor slot
@@ -250,15 +250,15 @@ impl Terminal {
                 (cell.bg != Color::Named(NamedColor::Background)).then(|| palette.resolve(cell.bg));
             if flags.contains(Flags::INVERSE) {
                 let old_fg = fg;
-                fg = bg.unwrap_or(theme.bg);
+                fg = bg.unwrap_or(theme.crust);
                 bg = Some(old_fg);
             }
             if at_cursor && block_cursor {
-                fg = theme.bg;
+                fg = theme.crust;
                 bg = Some(theme.cursor);
             }
             if flags.contains(Flags::HIDDEN) {
-                fg = bg.unwrap_or(theme.bg);
+                fg = bg.unwrap_or(theme.crust);
             }
             if flags.contains(Flags::DIM) {
                 fg = fg.opacity(0.7);
@@ -532,9 +532,9 @@ impl Terminal {
                 .items_center()
                 .gap_1()
                 .p_2()
-                .bg(theme.panel_bg)
+                .bg(theme.mantle)
                 .border_b_1()
-                .border_color(theme.border)
+                .border_color(theme.surface0)
                 .text_sm()
                 .child(query_input)
                 .child(
@@ -627,7 +627,7 @@ fn paint_frame(frame: Frame, theme: &Theme, window: &mut Window, cx: &mut gpui::
             .shape_line(text, frame.font_size, &[run], None);
         window.paint_quad(fill(
             Bounds::new(origin, size(shaped.width, frame.line_h)),
-            theme.panel_bg,
+            theme.mantle,
         ));
         shaped.paint(origin, frame.line_h, window, cx).ok();
     }
@@ -709,7 +709,7 @@ impl Render for Terminal {
             .flex_1()
             .min_h_0()
             .relative()
-            .bg(theme.bg)
+            .bg(theme.crust)
             .on_key_down(
                 cx.listener(|this, event, window, cx| this.key_listener(event, window, cx)),
             )
@@ -757,7 +757,7 @@ impl Render for Terminal {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.bg)
+            .bg(theme.crust)
             .text_color(theme.fg)
             .children(find_bar)
             .child(area);

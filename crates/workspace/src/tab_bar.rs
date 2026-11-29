@@ -18,7 +18,6 @@ impl Workspace {
     pub(crate) fn render_tab_bar(
         &self,
         pane: PaneId,
-        highlight: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -69,10 +68,10 @@ impl Workspace {
                             .justify_center()
                             .rounded(px(4.))
                             .text_xs()
-                            .text_color(theme.muted_fg)
+                            .text_color(theme.faint_fg)
                             .invisible()
                             .group_hover("tab", |s| s.visible())
-                            .hover(|s| s.bg(theme.border).text_color(theme.fg))
+                            .hover(|s| s.bg(theme.surface0).text_color(theme.fg))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.request_close_item(item_id, window, cx);
@@ -106,21 +105,21 @@ impl Workspace {
                     .pl_3()
                     .pr_2()
                     .border_r_1()
-                    .border_color(theme.border)
+                    .border_color(theme.surface0)
                     .text_sm()
                     .cursor_pointer()
-                    .when(active, |d| d.bg(theme.tab_active).text_color(theme.fg))
+                    .when(active, |d| d.bg(theme.mantle).text_color(theme.fg))
                     .when(!active, |d| {
-                        d.bg(theme.tab_inactive)
-                            .text_color(theme.muted_fg)
-                            .hover(|s| s.bg(theme.hover))
+                        d.bg(theme.crust)
+                            .text_color(theme.faint_fg)
+                            .hover(|s| s.bg(theme.surface0))
                     })
                     // insertion marker for a dragged tab
                     .when(insert_at == Some(ix), |d| {
-                        d.border_l_2().border_color(theme.accent)
+                        d.border_l_2().border_color(theme.focus)
                     })
                     .when(insert_at == Some(count) && ix + 1 == count, |d| {
-                        d.border_r_2().border_color(theme.accent)
+                        d.border_r_2().border_color(theme.focus)
                     })
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         if event.click_count() >= 2 {
@@ -184,7 +183,7 @@ impl Workspace {
             .min_w(px(8.))
             .h_full()
             .when(insert_at == Some(count) && count == 0, |d| {
-                d.border_l_2().border_color(theme.accent)
+                d.border_l_2().border_color(theme.focus)
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 {
@@ -207,20 +206,16 @@ impl Workspace {
                 this.drop_tab_on_bar(pane, dragged, window, cx)
             }));
 
-        let accent = theme.accent;
+        let accent = theme.focus;
         div()
             .id(("tab-bar", pane.0))
             .flex()
             .flex_none()
             .h(px(34.))
             .w_full()
-            .bg(theme.panel_bg)
+            .bg(theme.crust)
             .border_b_1()
-            .border_color(if highlight {
-                theme.accent.opacity(0.6)
-            } else {
-                theme.border
-            })
+            .border_color(theme.surface0)
             .drag_over::<DraggedPaths>(move |s, _, _, _| s.border_color(accent))
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(accent))
             .on_drop(
@@ -251,9 +246,9 @@ impl Workspace {
                     .items_center()
                     .justify_center()
                     .size(px(34.))
-                    .text_color(theme.muted_fg)
+                    .text_color(theme.faint_fg)
                     .cursor_pointer()
-                    .hover(|s| s.bg(theme.hover).text_color(theme.fg))
+                    .hover(|s| s.bg(theme.surface0).text_color(theme.fg))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.new_file_in(pane, window, cx)),
                     )

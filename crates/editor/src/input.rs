@@ -274,9 +274,13 @@ impl Render for LineInput {
             .px_2()
             .overflow_hidden()
             .rounded(px(4.))
-            .bg(theme.bg)
+            .bg(theme.crust)
             .border_1()
-            .border_color(if focused { theme.accent } else { theme.border })
+            .border_color(if focused {
+                theme.accent
+            } else {
+                theme.surface0
+            })
             .font_family(config.font_family.clone())
             .text_size(size)
             .text_color(theme.fg)

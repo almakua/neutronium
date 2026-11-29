@@ -56,7 +56,7 @@ impl Render for DragPreview {
             .px_2()
             .py_1()
             .rounded(px(4.))
-            .bg(theme.panel_bg)
+            .bg(theme.mantle)
             .border_1()
             .border_color(theme.accent)
             .text_sm()
@@ -158,7 +158,7 @@ impl FilesPanel {
                     .bottom_0()
                     .left(px(PAD + INDENT * level as f32 + 8.))
                     .w(px(1.))
-                    .bg(theme.border),
+                    .bg(theme.surface0),
             );
         }
 
@@ -406,10 +406,10 @@ impl FilesPanel {
             .occlude()
             .min_w(px(190.))
             .py_1()
-            .rounded(px(6.))
-            .bg(theme.panel_bg)
+            .rounded(px(10.))
+            .bg(theme.mantle)
             .border_1()
-            .border_color(theme.border)
+            .border_color(theme.surface0)
             .shadow_md()
             .text_sm()
             .text_color(theme.fg)
@@ -440,7 +440,7 @@ impl FilesPanel {
                     .child(label),
             );
             if separator {
-                list = list.child(div().my_1().h(px(1.)).bg(theme.border));
+                list = list.child(div().my_1().h(px(1.)).bg(theme.surface0));
             }
         }
         Some(
@@ -474,7 +474,7 @@ impl FilesPanel {
             .pl_3()
             .pr_1()
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(theme.surface0)
             .child(
                 div()
                     .flex_1()
@@ -571,7 +571,7 @@ impl Render for FilesPanel {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.panel_bg)
+            .bg(theme.mantle)
             .text_color(theme.fg)
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.on_select_prev(cx)))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.on_select_next(cx)))
@@ -665,7 +665,7 @@ impl Render for FilesPanel {
                     .px_3()
                     .py_1()
                     .border_t_1()
-                    .border_color(theme.border)
+                    .border_color(theme.surface0)
                     .text_xs()
                     .text_color(theme.git_deleted)
                     .child(message)

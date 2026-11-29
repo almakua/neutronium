@@ -16,6 +16,7 @@ mod intel;
 mod language;
 mod motion;
 mod mouse;
+mod problems_bar;
 mod render;
 pub mod scroll_lock;
 mod selection;
