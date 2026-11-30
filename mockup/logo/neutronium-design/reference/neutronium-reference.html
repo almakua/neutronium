@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Neutronium — reference mockup</title>
+</head>
+<body>
+
+
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+body{margin:0}
+button{font:inherit;cursor:pointer}
+pre{margin:0;font:inherit}
+.k{color:#cba6f7}.f{color:#89b4fa}.t{color:#f9e2af}.s{color:#a6e3a1}.c{color:#7f849c;font-style:italic}.n{color:#fab387}.p{color:#9399b2}.m{color:#94e2d5}.g{color:#a6e3a1}.r{color:#f38ba8}
+@keyframes nn-pulse{0%,100%{box-shadow:0 0 0 0 #cba6f799}60%{box-shadow:0 0 0 7px #cba6f700}}
+@keyframes nn-blink{50%{opacity:0}}
+</style>
+
+<div style="width:1440px;height:900px;box-sizing:border-box;background:#11111b;color:#cdd6f4;font-family:'JetBrains Mono',monospace;font-size:13px;display:flex;flex-direction:column;overflow:hidden;position:relative">
+
+<!-- title bar -->
+<div style="height:40px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 16px">
+<div style="display:flex;align-items:center;gap:10px">
+<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="#cba6f7" stroke-width="1.5" stroke-opacity=".5"/><ellipse cx="12" cy="12" rx="9" ry="3.6" fill="none" stroke="#89dceb" stroke-width="1.2" stroke-opacity=".7" transform="rotate(-30 12 12)"/><circle cx="12" cy="12" r="3.6" fill="#cba6f7"/><circle cx="19.5" cy="7.6" r="1.8" fill="#89dceb"/></svg>
+<span style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:15px;letter-spacing:.02em">neutronium</span>
+<span style="font-size:11px;color:#9399b2;border:1px solid #313244;border-radius:999px;padding:1px 8px">0.3.0</span>
+</div>
+<div style="display:flex;align-items:center;gap:10px;font-size:12px;color:#a6adc8"><span>~/dev/neutronium</span><span style="color:#585b70">/</span><span class="g">main</span><span class="t">~2</span><span class="g">+1</span></div>
+<button style="display:flex;align-items:center;gap:10px;background:#181825;border:1px solid #313244;color:#a6adc8;border-radius:8px;padding:5px 10px;font-size:12px"><span>Command palette</span><span style="background:#313244;color:#cdd6f4;border-radius:4px;padding:1px 6px;font-size:11px">ctrl k</span></button>
+</div>
+
+<!-- element tab strip -->
+<div style="height:76px;flex:none;background:#181825;border-top:1px solid #313244;border-bottom:1px solid #313244;display:flex;align-items:center;gap:14px;padding:0 16px">
+<div style="display:flex;align-items:center;padding:5px;border:1px dashed #585b70;border-radius:12px;background:#11111b;flex:none">
+<button style="width:88px;height:60px;box-sizing:border-box;border:1.5px solid #cba6f7;border-radius:8px;background:#cba6f7;color:#11111b;padding:5px 7px;display:flex;flex-direction:column;justify-content:space-between;text-align:left;flex:none;box-shadow:0 0 0 3px #cba6f733,0 0 20px #cba6f755"><span style="display:flex;justify-content:space-between;font-size:11px"><span>1</span><span>term</span></span><span style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:20px;line-height:20px">Zs</span><span style="font-size:11px;white-space:nowrap">zsh</span></button>
+<span style="width:16px;height:8px;border-top:2px solid #b4befe;border-bottom:2px solid #b4befe;flex:none"></span>
+<button style="width:88px;height:60px;box-sizing:border-box;border:1.5px solid #fab387;border-radius:8px;background:#fab3871f;color:#fab387;padding:5px 7px;display:flex;flex-direction:column;justify-content:space-between;text-align:left;flex:none"><span style="display:flex;justify-content:space-between;font-size:11px"><span>2</span><span>rust ●</span></span><span style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:20px;line-height:20px">Os</span><span style="font-size:11px;white-space:nowrap">osc.rs</span></button>
+</div>
+<button style="width:88px;height:60px;box-sizing:border-box;border:1.5px solid #cba6f799;border-radius:8px;background:#cba6f71f;color:#cba6f7;padding:5px 7px;display:flex;flex-direction:column;justify-content:space-between;text-align:left;flex:none"><span style="display:flex;justify-content:space-between;font-size:11px"><span>3</span><span>run ●</span></span><span style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:20px;line-height:20px">Cw</span><span style="font-size:11px;white-space:nowrap">watch</span></button>
+<button style="width:88px;height:60px;box-sizing:border-box;border:1.5px solid #f9e2af99;border-radius:8px;background:#f9e2af1f;color:#f9e2af;padding:5px 7px;display:flex;flex-direction:column;justify-content:space-between;text-align:left;flex:none"><span style="display:flex;justify-content:space-between;font-size:11px"><span>4</span><span>toml</span></span><span style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:20px;line-height:20px">Cg</span><span style="font-size:11px;white-space:nowrap">Cargo.toml</span></button>
+<button style="width:88px;height:60px;box-sizing:border-box;border:1.5px solid #89b4fa99;border-radius:8px;background:#89b4fa1f;color:#89b4fa;padding:5px 7px;display:flex;flex-direction:column;justify-content:space-between;text-align:left;flex:none"><span style="display:flex;justify-content:space-between;font-size:11px"><span>5</span><span>md</span></span><span style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:20px;line-height:20px">Rd</span><span style="font-size:11px;white-space:nowrap">ROADMAP.md</span></button>
+<button aria-label="New tab" style="width:60px;height:60px;box-sizing:border-box;border:1.5px dashed #585b70;border-radius:8px;background:transparent;color:#a6adc8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;flex:none"><span style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:20px;line-height:20px">+</span><span style="font-size:11px">ctrl t</span></button>
+<div style="margin-left:auto;text-align:right;font-size:11.5px;line-height:18px;color:#a6adc8"><div><span style="color:#b4befe">2 bonded</span> · 3 in reserve</div><div style="color:#9399b2">tab tiles follow the focused pane</div></div>
+</div>
+
+<!-- panes -->
+<div style="flex:1;min-height:0;display:flex;gap:8px;padding:8px">
+
+<!-- terminal card (focused) -->
+<div style="flex:0 0 744px;min-height:0;display:flex;flex-direction:column;background:#11111b;border:1px solid #313244;border-radius:10px;overflow:hidden;position:relative">
+<svg style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none" viewBox="0 0 744 740" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke-linecap="round"><path d="M730 40 C590 70 510 190 550 340 S690 570 630 740" stroke="#cba6f7" stroke-opacity=".12" stroke-width="1.5"/><path d="M690 30 C630 130 590 210 470 270 S300 310 220 430" stroke="#89dceb" stroke-opacity=".09" stroke-width="1.5"/><path d="M744 430 C640 440 580 480 550 570" stroke="#f5c2e7" stroke-opacity=".12" stroke-width="1.5"/><circle cx="550" cy="340" r="38" stroke="#cba6f7" stroke-opacity=".08"/><circle cx="550" cy="340" r="74" stroke="#cba6f7" stroke-opacity=".05"/></g></svg>
+<div style="height:30px;flex:none;display:flex;align-items:center;gap:10px;padding:0 12px;background:#11111b;border-bottom:1px solid #313244;font-size:12px;color:#a6adc8;position:relative"><span style="width:22px;height:22px;box-sizing:border-box;background:#cba6f7;color:#11111b;border-radius:5px;font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:11px;display:flex;align-items:center;justify-content:center">Zs</span><span style="color:#cdd6f4">zsh · ~/dev/neutronium</span><span style="margin-left:auto;color:#9399b2">pid 48213 · 212×47</span></div>
+
+<div style="flex:1;min-height:0;overflow:hidden;position:relative;padding:12px 20px 0 18px">
+
+<div style="display:flex;gap:14px">
+<div style="width:12px;display:flex;flex-direction:column;align-items:center"><span style="width:10px;height:10px;border-radius:50%;background:#a6e3a1;margin-top:5px;box-shadow:0 0 10px #a6e3a166"></span><span style="flex:1;width:2px;background:#313244;margin-top:5px"></span></div>
+<div style="flex:1;min-width:0;padding-bottom:18px">
+<div style="display:flex;align-items:baseline;gap:10px;font-size:11.5px;color:#a6adc8"><span>~/dev/neutronium</span><span class="g">main</span><span style="margin-left:auto;color:#9399b2">0.03s</span><span class="g">exit 0</span></div>
+<div style="margin-top:4px;font-weight:500"><span class="k">❯</span> git status -sb</div>
+<pre style="margin-top:6px;color:#a6adc8;font-size:12.5px;line-height:19px">## main...origin/main [ahead 2]
+ <span class="t">M</span> src/term/osc.rs
+ <span class="t">M</span> src/ui/tabs.rs</pre>
+</div></div>
+
+<div style="display:flex;gap:14px">
+<div style="width:12px;display:flex;flex-direction:column;align-items:center"><span style="width:10px;height:10px;border-radius:50%;background:#f38ba8;margin-top:5px;box-shadow:0 0 10px #f38ba866"></span><span style="flex:1;width:2px;background:#313244;margin-top:5px"></span></div>
+<div style="flex:1;min-width:0;padding-bottom:18px">
+<div style="display:flex;align-items:baseline;gap:10px;font-size:11.5px;color:#a6adc8"><span>~/dev/neutronium</span><span class="g">main</span><span style="margin-left:auto;color:#9399b2">4.8s</span><span class="r">exit 101</span></div>
+<div style="margin-top:4px;font-weight:500"><span class="k">❯</span> cargo test -p neutronium-term</div>
+<pre style="margin-top:6px;color:#a6adc8;font-size:12.5px;line-height:19px"><span class="g" style="font-weight:700">    Finished</span> `test` profile [unoptimized + debuginfo] in 4.21s
+running 14 tests
+test grid::wide_char_wrap ... <span class="g">ok</span>
+test pty::resize_propagates_sigwinch ... <span class="g">ok</span>
+test pty::spawn_login_shell ... <span class="g">ok</span>
+test osc::title_sequence ... <span class="r">FAILED</span>
+
+---- osc::title_sequence ----
+assertion `left == right` failed
+  left: <span class="s">"nn"</span>
+ right: <span class="s">"nn — main"</span>
+
+test result: <span class="r">FAILED</span>. 13 passed; 1 failed</pre>
+</div></div>
+
+<div style="display:flex;gap:14px">
+<div style="width:12px;display:flex;flex-direction:column;align-items:center"><span style="box-sizing:border-box;width:10px;height:10px;border-radius:50%;background:#11111b;border:2px solid #cba6f7;margin-top:5px"></span><span style="flex:1;width:2px;background:#313244;margin-top:5px"></span></div>
+<div style="flex:1;min-width:0;padding-bottom:18px">
+<div style="display:flex;align-items:baseline;gap:10px;font-size:11.5px;color:#a6adc8"><span>~/dev/neutronium</span><span class="g">main</span><span style="margin-left:auto;color:#9399b2">instant</span><span class="k">editor</span></div>
+<div style="margin-top:4px;font-weight:500"><span class="k">❯</span> nv src/term/osc.rs:89</div>
+<div style="margin-top:8px;display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid #cba6f766;background:#cba6f712;border-radius:8px;font-size:12px"><span style="width:20px;height:20px;box-sizing:border-box;border:1px solid #fab387;background:#fab38722;color:#fab387;border-radius:5px;font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:10px;display:flex;align-items:center;justify-content:center">Os</span><span>osc.rs:89</span><span style="color:#a6adc8">bonded as tile 2, tethered to this block</span><button style="margin-left:auto;background:transparent;border:1px solid #585b70;color:#cba6f7;border-radius:6px;padding:2px 9px;font-size:11.5px">focus</button></div>
+</div></div>
+
+<div style="display:flex;gap:14px">
+<div style="width:12px;display:flex;flex-direction:column;align-items:center"><span style="width:10px;height:10px;border-radius:50%;background:#cba6f7;margin-top:5px;animation:nn-pulse 1.8s infinite"></span></div>
+<div style="flex:1;min-width:0">
+<div style="display:flex;align-items:baseline;gap:10px;font-size:11.5px;color:#a6adc8"><span>~/dev/neutronium</span><span class="g">main</span><span style="margin-left:auto" class="k">running</span></div>
+<div style="margin-top:4px;font-weight:500"><span class="k">❯</span> cargo watch -x "test osc"</div>
+<pre style="margin-top:6px;color:#a6adc8;font-size:12.5px;line-height:19px"><span class="k">⠹</span> watching 38 files, waiting for changes</pre>
+</div></div>
+</div>
+
+<div style="padding:8px 14px 14px;position:relative">
+<div style="border:1px solid #f5c2e7;border-radius:12px;background:#181825;box-shadow:0 0 0 4px #f5c2e71a,0 0 32px #f5c2e726">
+<div style="display:flex;align-items:center;gap:10px;padding:12px 14px;font-size:14px;font-weight:500"><span style="color:#f5c2e7">❯</span><span>nv src/ui/tabs.rs</span><span style="width:8px;height:18px;background:#f5c2e7;animation:nn-blink 1.1s steps(1) infinite"></span><span style="color:#7f849c;font-weight:400">:112</span></div>
+<div style="display:flex;gap:16px;align-items:center;padding:8px 14px;border-top:1px solid #313244;font-size:11.5px;color:#a6adc8">
+<span><span style="background:#313244;color:#cdd6f4;border-radius:4px;padding:1px 6px">tab</span> complete</span>
+<span><span style="background:#313244;color:#cdd6f4;border-radius:4px;padding:1px 6px">ctrl t</span> open as tile</span>
+<span><span style="background:#313244;color:#cdd6f4;border-radius:4px;padding:1px 6px">ctrl ↵</span> bond to split</span>
+</div></div></div>
+</div>
+
+<!-- editor card -->
+<div style="flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:#181825;border:1px solid #313244;border-radius:10px;overflow:hidden">
+<div style="height:30px;flex:none;display:flex;align-items:center;gap:10px;padding:0 12px;background:#11111b;border-bottom:1px solid #313244;font-size:12px;color:#a6adc8"><span style="width:22px;height:22px;box-sizing:border-box;border:1px solid #fab387;background:#fab38722;color:#fab387;border-radius:5px;font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:11px;display:flex;align-items:center;justify-content:center">Os</span><span>src</span><span style="color:#585b70">›</span><span>term</span><span style="color:#585b70">›</span><span style="color:#cdd6f4">osc.rs</span><span class="t">●</span>
+<span style="margin-left:auto;border:1px dashed #cba6f766;border-radius:999px;padding:1px 9px;font-size:11px;color:#cba6f7">tethered · zsh block 3</span></div>
+<div style="flex:1;min-height:0;overflow:hidden;font-size:12.5px;line-height:19px">
+<div style="display:flex">
+<pre style="width:46px;background:#11111b;color:#7f849c;text-align:right;padding-right:10px;box-sizing:border-box">80
+81
+82
+83
+84
+85
+86
+87
+88
+<span style="display:block;color:#cdd6f4;background:#f38ba826;box-shadow:inset -3px 0 0 #f9e2af">89</span></pre>
+<pre style="flex:1;min-width:0;padding-left:14px;color:#cdd6f4"><span class="c">/// Applies OSC 0 / 2 title sequences to the grid.</span>
+<span class="k">pub fn</span> <span class="f">handle_title</span><span class="p">(</span>grid<span class="p">:</span> <span class="p">&amp;</span><span class="k">mut</span> <span class="t">Grid</span><span class="p">,</span> payload<span class="p">:</span> <span class="p">&amp;[</span><span class="t">u8</span><span class="p">]) {</span>
+    <span class="k">let</span> raw <span class="p">=</span> <span class="t">String</span><span class="p">::</span><span class="f">from_utf8_lossy</span><span class="p">(</span>payload<span class="p">);</span>
+    <span class="k">let</span> title <span class="p">=</span> <span class="f">sanitize</span><span class="p">(&amp;</span>raw<span class="p">);</span>
+    grid<span class="p">.</span><span class="f">set_title</span><span class="p">(</span>title<span class="p">.</span><span class="f">into_owned</span><span class="p">());</span>
+<span class="p">}</span>
+
+<span class="k">impl</span> <span class="t">Grid</span> <span class="p">{</span>
+    <span class="k">pub fn</span> <span class="f">set_title</span><span class="p">(&amp;</span><span class="k">mut</span> <span class="k">self</span><span class="p">,</span> title<span class="p">:</span> <span class="t">String</span><span class="p">) {</span>
+<span style="display:block;background:#f38ba826">        <span class="k">self</span><span class="p">.</span>title <span class="p">=</span> title<span class="p">.</span><span class="f">split</span><span class="p">(</span><span class="s">" — "</span><span class="p">).</span><span class="f">next</span><span class="p">().</span><span class="f">unwrap</span><span class="p">().</span><span class="f">into</span><span class="p">();</span></span></pre>
+</div>
+<div style="margin:2px 0;padding:8px 16px 8px 60px;background:#f38ba814;display:flex;gap:10px;line-height:18px;font-size:12px">
+<span style="flex:none;width:14px;height:14px;border-radius:50%;background:#f38ba8;color:#11111b;font-weight:700;font-size:10px;line-height:14px;text-align:center;margin-top:2px">!</span>
+<div><span class="r">test failed</span> <span style="color:#a6adc8">osc::title_sequence</span><br><span style="color:#a6adc8">this drops the branch suffix — left </span><span class="s">"nn"</span><span style="color:#a6adc8">, right </span><span class="s">"nn — main"</span></div>
+</div>
+<div style="display:flex">
+<pre style="width:46px;background:#11111b;color:#7f849c;text-align:right;padding-right:10px;box-sizing:border-box"><span style="display:block;box-shadow:inset -3px 0 0 #a6e3a1">90</span>91
+92
+93
+94
+95
+96
+97
+98
+99
+100
+101
+102
+103
+104
+105
+106
+107
+108
+109
+110</pre>
+<pre style="flex:1;min-width:0;padding-left:14px;color:#cdd6f4">        <span class="k">self</span><span class="p">.</span>dirty<span class="p">.</span><span class="f">insert</span><span class="p">(</span><span class="t">Dirty</span><span class="p">::</span>Chrome<span class="p">);</span>
+    <span class="p">}</span>
+
+    <span class="c">/// Tab label: title, falling back to the shell name.</span>
+    <span class="k">pub fn</span> <span class="f">tab_label</span><span class="p">(&amp;</span><span class="k">self</span><span class="p">) -&gt; &amp;</span><span class="t">str</span> <span class="p">{</span>
+        <span class="k">match</span> <span class="k">self</span><span class="p">.</span>title<span class="p">.</span><span class="f">as_str</span><span class="p">() {</span>
+            <span class="s">""</span> <span class="p">=&gt; &amp;</span><span class="k">self</span><span class="p">.</span>shell<span class="p">,</span>
+            t <span class="p">=&gt;</span> t<span class="p">,</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+
+<span class="p">#[</span>cfg<span class="p">(</span>test<span class="p">)]</span>
+<span class="k">mod</span> <span class="t">tests</span> <span class="p">{</span>
+    <span class="k">use</span> <span class="k">super</span><span class="p">::*;</span>
+
+    <span class="p">#[</span>test<span class="p">]</span>
+    <span class="k">fn</span> <span class="f">title_sequence</span><span class="p">() {</span>
+        <span class="k">let mut</span> g <span class="p">=</span> <span class="t">Grid</span><span class="p">::</span><span class="f">new</span><span class="p">(</span><span class="n">80</span><span class="p">,</span> <span class="n">24</span><span class="p">);</span>
+        <span class="f">handle_title</span><span class="p">(&amp;</span><span class="k">mut</span> g<span class="p">,</span> <span class="s">"nn — main"</span><span class="p">.</span><span class="f">as_bytes</span><span class="p">());</span>
+        <span class="m">assert_eq!</span><span class="p">(</span>g<span class="p">.</span>title<span class="p">,</span> <span class="s">"nn — main"</span><span class="p">);</span></pre>
+</div>
+</div>
+<div style="height:30px;flex:none;background:#11111b;display:flex;align-items:center;gap:14px;padding:0 16px;font-size:11.5px;color:#a6adc8;border-top:1px solid #313244"><span style="color:#cdd6f4;font-weight:700">PROBLEMS</span><span class="r">1 error</span><span class="g" style="margin-left:auto">● rust-analyzer ready</span></div>
+</div>
+</div>
+
+<!-- status bar -->
+<div style="height:28px;flex:none;background:#11111b;display:flex;align-items:center;gap:14px;font-size:11.5px;color:#a6adc8">
+<span style="background:#cba6f7;color:#11111b;font-weight:700;padding:0 14px;height:100%;display:flex;align-items:center">TERM</span>
+<span>main ≡</span><span class="r">● 1 error</span><span class="t">~2 files</span>
+<span style="margin-left:auto">pty 48213 · 212×47</span><span>gpu metal</span><span>utf-8</span><span style="padding-right:16px">2 bonded</span>
+</div>
+</div>
+
+</body>
+</html>

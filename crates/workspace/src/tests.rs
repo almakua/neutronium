@@ -461,7 +461,7 @@ fn dragging_a_tab_onto_another_pane_edge_splits(cx: &mut TestAppContext) {
     // grab the reserve tile of a.rs and drop it near the bottom edge of the body
     let size = cx.update(|window, _| window.viewport_size());
     let (mid, bottom) = (f32::from(size.width) / 2., f32::from(size.height) - 10.);
-    let down = point(px(170.), px(38.));
+    let down = point(px(124.), px(29.));
     cx.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
         position: down,

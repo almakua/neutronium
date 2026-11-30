@@ -28,14 +28,10 @@ use crate::{
 
 const PAD_L: f32 = 18.;
 const PAD_T: f32 = 12.;
+const PAD_B: f32 = 12.;
 const TRACK_W: f32 = 12.;
 const COL_GAP: f32 = 14.;
 const NODE: f32 = 10.;
-const BOX_PAD_X: f32 = 14.;
-const BOX_PAD_Y: f32 = 12.;
-const BOX_MARGIN: f32 = 14.;
-const BOX_GAP: f32 = 8.;
-const HINT_H: f32 = 32.;
 const MAX_PROMPT_ROWS: usize = 6;
 const PULSE: Duration = Duration::from_millis(1800);
 const BLINK: Duration = Duration::from_millis(1100);
@@ -110,8 +106,10 @@ pub(crate) struct BlockView {
     pub specs: Vec<RowSpec>,
     // the last frame drew blocks
     pub drawn: bool,
-    // rows that fit above the prompt box
+    // rows that fit in the pane, the inline input included
     pub fit: usize,
+    // rows the inline input takes after the last block
+    pub input_rows: usize,
     // blocks whose end was already reported
     pub announced: std::collections::HashSet<u32>,
     // focus buttons of tether cards drawn by the last frame
@@ -134,6 +132,7 @@ impl Default for BlockView {
             specs: Vec::new(),
             drawn: false,
             fit: 1,
+            input_rows: 0,
             announced: Default::default(),
             hits: Vec::new(),
             anim: None,
@@ -301,13 +300,8 @@ impl Terminal {
     pub(crate) fn block_grid(&self, bounds: Bounds<Pixels>) -> (usize, usize) {
         let content_w = bounds.size.width - px(PAD_L + TRACK_W + COL_GAP + 20.);
         let cols = ((content_w / self.cell_w) as usize).max(2);
-        let base_box = px(Self::box_height(1, self.line_h) + BOX_MARGIN + BOX_GAP);
-        let rows = (((bounds.size.height - px(PAD_T) - base_box) / self.line_h) as usize).max(1);
+        let rows = (((bounds.size.height - px(PAD_T + PAD_B)) / self.line_h) as usize).max(1);
         (cols, rows)
-    }
-
-    fn box_height(rows: usize, line_h: Pixels) -> f32 {
-        2. + 2. * BOX_PAD_Y + rows as f32 * f32::from(line_h) + 1. + HINT_H
     }
 
     // scrolls so the grid line is on screen
@@ -315,7 +309,7 @@ impl Terminal {
         let Some(cache) = &self.bv.cache else {
             return;
         };
-        let total = cache.layout.rows.len();
+        let total = cache.layout.rows.len() + self.bv.input_rows;
         if let Some(row) = cache.layout.row_of_line(line) {
             self.bv.scroll = (total - row).saturating_sub(self.bv.fit / 2 + 1);
         }
@@ -496,33 +490,22 @@ impl Terminal {
         let lay = &cache.layout;
         let blocks = &cache.blocks;
 
-        // the prompt box takes the bottom of the pane
+        // the live input is drawn inline after the last block, like a block of its own
         let prompt_rows = lay.prompt.map_or(0, |p| {
             ((cursor.line.0.max(cache.last_line) - p.line + 1).max(1) as usize).min(MAX_PROMPT_ROWS)
         });
-        let box_bounds = lay.prompt.map(|_| {
-            let h = px(Self::box_height(prompt_rows, line_h));
-            Bounds::new(
-                point(
-                    bounds.origin.x + px(BOX_MARGIN),
-                    bounds.origin.y + bounds.size.height - px(BOX_MARGIN) - h,
-                ),
-                size(bounds.size.width - px(2. * BOX_MARGIN), h),
-            )
-        });
+        self.bv.input_rows = prompt_rows;
         let area_top = bounds.origin.y + px(PAD_T);
-        let area_bottom = match box_bounds {
-            Some(b) => b.origin.y - px(BOX_GAP),
-            None => bounds.origin.y + bounds.size.height,
-        };
+        let area_bottom = bounds.origin.y + bounds.size.height - px(PAD_B);
         let fit = (((area_bottom - area_top) / line_h) as usize).max(1);
         self.bv.fit = fit;
 
-        let total = lay.rows.len();
-        if self.bv.scroll > 0 && total > self.bv.last_total {
-            self.bv.scroll += total - self.bv.last_total;
+        let blocks_total = lay.rows.len();
+        let total = blocks_total + prompt_rows;
+        if self.bv.scroll > 0 && blocks_total > self.bv.last_total {
+            self.bv.scroll += blocks_total - self.bv.last_total;
         }
-        self.bv.last_total = total;
+        self.bv.last_total = blocks_total;
         self.bv.scroll = self.bv.scroll.min(total.saturating_sub(fit));
         let win = window(total, fit, self.bv.scroll);
 
@@ -542,7 +525,7 @@ impl Terminal {
         let mut animating: Option<Duration> = None;
         let mut hits: Vec<(Bounds<Pixels>, u32)> = Vec::new();
 
-        for i in win.clone() {
+        for i in win.clone().filter(|i| *i < blocks_total) {
             let row = lay.rows[i];
             let y = row_y(i);
             match row.kind {
@@ -844,116 +827,56 @@ impl Terminal {
             }
         }
 
-        // the prompt box
-        if let (Some(b), Some(prompt)) = (box_bounds, lay.prompt) {
+        // the inline input, no box: a track slot and `❯` then the typed text
+        if let Some(prompt) = lay.prompt {
             let active = focused && self.window_active;
-            let radius = px(theme::metrics::PROMPT_RADIUS);
-            if active {
-                scene.back.push(Deco::Shadow {
-                    bounds: b,
-                    radius,
-                    shadows: vec![
-                        BoxShadow {
-                            color: with_alpha(theme.prompt, 0.1),
-                            offset: point(px(0.), px(0.)),
-                            blur_radius: px(0.),
-                            spread_radius: px(4.),
-                        },
-                        BoxShadow {
-                            color: with_alpha(theme.prompt, 0.15),
-                            offset: point(px(0.), px(0.)),
-                            blur_radius: px(32.),
-                            spread_radius: px(0.),
-                        },
-                    ],
-                });
+            let first = blocks_total.max(win.start);
+            if first < win.end {
+                let y = row_y(first);
+                if first == blocks_total {
+                    let dot = px(6.);
+                    scene.back.push(Deco::Quad(gpui::quad(
+                        Bounds::new(
+                            point(track_x - dot / 2., y + (line_h - dot) / 2.),
+                            size(dot, dot),
+                        ),
+                        dot / 2.,
+                        gpui::transparent_black(),
+                        px(1.5),
+                        theme.surface2,
+                        gpui::BorderStyle::Solid,
+                    )));
+                    scene.front.push(Deco::Text {
+                        origin: point(content_x, y),
+                        text: "\u{276f}".into(),
+                        size: fs,
+                        color: if active { theme.focus } else { theme.faint_fg },
+                        bold: false,
+                        right: false,
+                    });
+                }
             }
-            let border = if active { theme.prompt } else { theme.surface1 };
-            scene.back.push(Deco::Quad(gpui::quad(
-                b,
-                radius,
-                theme.mantle,
-                px(1.),
-                border,
-                gpui::BorderStyle::Solid,
-            )));
-            let inner_x = b.origin.x + px(1. + BOX_PAD_X);
-            let rows_top = b.origin.y + px(1. + BOX_PAD_Y);
-            scene.front.push(Deco::Text {
-                origin: point(inner_x, rows_top),
-                text: "\u{276f}".into(),
-                size: fs,
-                color: if active { theme.prompt } else { theme.faint_fg },
-                bold: false,
-                right: false,
-            });
-            let text_x = inner_x + cell_w + px(10.);
             for r in 0..prompt_rows {
+                let ix = blocks_total + r;
+                if !win.contains(&ix) {
+                    continue;
+                }
                 scene.specs.push(RowSpec {
-                    y: rows_top + line_h * r as f32,
-                    x0: text_x,
+                    y: row_y(ix),
+                    x0: content_x + cell_w * 2.,
                     line: prompt.line + r as i32,
                     from_col: if r == 0 { prompt.col } else { 0 },
                     tone: Tone::Prompt,
                 });
             }
-            let hint_top = rows_top + line_h * prompt_rows as f32 + px(BOX_PAD_Y);
-            scene.back.push(Deco::Quad(gpui::fill(
-                Bounds::new(
-                    point(b.origin.x + px(1.), hint_top),
-                    size(b.size.width - px(2.), px(1.)),
-                ),
-                theme.surface0,
-            )));
-            // key caps with what they do
-            let mut x = inner_x;
-            let text_y = hint_top + px(1.) + (px(HINT_H - 1.) - line_h) / 2.;
-            for (n, (cap, what)) in [
-                ("tab", "complete"),
-                ("ctrl t", "open as tile"),
-                ("ctrl \u{21b5}", "bond to split"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if n > 0 {
-                    x += px(16.);
-                }
-                let cap_w = small_w(cap) + px(12.);
-                let cap_h = small * 1.3 + px(2.);
-                scene.back.push(Deco::Quad(gpui::quad(
-                    Bounds::new(point(x, text_y + (line_h - cap_h) / 2.), size(cap_w, cap_h)),
-                    px(4.),
-                    theme.surface0,
-                    px(0.),
-                    theme.surface0,
-                    gpui::BorderStyle::Solid,
-                )));
-                scene.front.push(Deco::Text {
-                    origin: point(x + px(6.), text_y),
-                    text: cap.into(),
-                    size: small,
-                    color: theme.fg,
-                    bold: false,
-                    right: false,
-                });
-                x += cap_w + px(6.);
-                scene.front.push(Deco::Text {
-                    origin: point(x, text_y),
-                    text: what.into(),
-                    size: small,
-                    color: mix(theme.subtle_fg, theme.fg, 0.35),
-                    bold: false,
-                    right: false,
-                });
-                x += small_w(what);
-            }
+            let caret_row = (cursor.line.0 - prompt.line).clamp(0, prompt_rows as i32 - 1) as usize;
+            let caret_visible = win.contains(&(blocks_total + caret_row));
             if active {
                 let idle = self.bv.last_key.elapsed();
                 let on = idle < SOLID_AFTER_KEY
                     || (idle - SOLID_AFTER_KEY).as_millis() % BLINK.as_millis()
                         < BLINK.as_millis() / 2;
-                if on {
+                if on && caret_visible {
                     scene.caret = Some(cursor);
                 }
                 // solid right after a key, then every half period

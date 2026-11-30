@@ -249,7 +249,7 @@ impl Terminal {
             focused && cursor_shape == CursorShape::Block
         };
         let cursor_color = if has_prompt {
-            theme.prompt
+            theme.focus
         } else {
             theme.cursor
         };

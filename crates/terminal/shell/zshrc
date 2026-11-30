@@ -32,10 +32,28 @@ __neutronium_precmd_first() {
   printf '\e]133;D;%s\a' "$code"
   return $code
 }
-__neutronium_precmd_last() {
+__neutronium_bare_prompt() {
   PS1=$'%{\e]133;A\a%}\u276f %{\e]133;B\a%}'
   RPS1=
 }
+__neutronium_precmd_last() {
+  # powerlevel10k instant prompt leaves output above the first block, clear it once
+  if [[ -n $__p9k_instant_prompt_sourced && -z $__neutronium_cleared ]]; then
+    __neutronium_cleared=1
+    printf '\e[H\e[2J'
+  fi
+  __neutronium_bare_prompt
+}
+# themes such as p10k reset PS1 on async redraws, keep the marks on the live prompt
+__neutronium_reassert() {
+  [[ $PS1 == $'%{\e]133;A\a%}'* ]] || __neutronium_bare_prompt
+}
+if [[ -o interactive ]]; then
+  autoload -Uz add-zle-hook-widget
+  zle -N __neutronium_reassert
+  add-zle-hook-widget zle-line-init __neutronium_reassert
+  add-zle-hook-widget line-pre-redraw __neutronium_reassert
+fi
 __neutronium_preexec() {
   printf '\e]133;C\a'
 }

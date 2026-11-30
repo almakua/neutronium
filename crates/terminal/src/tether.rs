@@ -83,7 +83,7 @@ impl Terminal {
         else {
             return;
         };
-        let total = cache.layout.rows.len();
+        let total = cache.layout.rows.len() + self.bv.input_rows;
         let row = span.start;
         self.bv.scroll = total.saturating_sub(row.saturating_sub(1) + self.bv.fit);
         cx.notify();

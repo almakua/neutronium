@@ -107,13 +107,13 @@ impl TileStrip {
         let close = div()
             .id(("close", id))
             .absolute()
-            .top(px(3.))
-            .right(px(4.))
-            .size(px(16.))
+            .top(px(2.))
+            .right(px(3.))
+            .size(px(12.))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(4.))
+            .rounded(px(3.))
             .invisible()
             .group_hover("tile", |s| s.visible())
             .hover(|s| s.bg(theme.crust.opacity(0.35)))
@@ -142,12 +142,12 @@ impl TileStrip {
                 color: theme::ring_alpha(theme.focus),
                 offset: point(px(0.), px(0.)),
                 blur_radius: px(0.),
-                spread_radius: px(3.),
+                spread_radius: px(2.),
             },
             BoxShadow {
                 color: theme::halo_alpha(theme.focus),
                 offset: point(px(0.), px(0.)),
-                blur_radius: px(20.),
+                blur_radius: px(14.),
                 spread_radius: px(0.),
             },
         ];
@@ -158,14 +158,14 @@ impl TileStrip {
             .flex_none()
             .w(px(metrics::TILE_W))
             .h(px(metrics::TILE_H))
-            .px(px(7.))
-            .py(px(5.))
+            .px(px(5.))
+            .py(px(3.))
             .flex()
             .flex_col()
             .justify_between()
             .rounded(px(metrics::TILE_RADIUS))
-            .text_size(px(11.))
-            .line_height(px(13.))
+            .text_size(px(9.))
+            .line_height(px(10.))
             .text_color(text)
             .cursor_pointer()
             .border_color(match tile.state {
@@ -187,8 +187,8 @@ impl TileStrip {
             )
             .child(
                 div()
-                    .text_size(px(20.))
-                    .line_height(px(20.))
+                    .text_size(px(14.))
+                    .line_height(px(13.))
                     .font(theme::fonts::display_font())
                     .child(tile.symbol.clone()),
             )
@@ -252,8 +252,8 @@ impl TileStrip {
                 .bottom_0()
                 .w(px(2.))
                 .bg(theme.focus)
-                .when(left, |d| d.left(px(-8.)))
-                .when(!left, |d| d.right(px(-8.)))
+                .when(left, |d| d.left(px(-6.)))
+                .when(!left, |d| d.right(px(-6.)))
         };
         div()
             .relative()
@@ -274,13 +274,13 @@ impl TileStrip {
 fn bond(theme: &Theme) -> impl IntoElement {
     div()
         .flex_none()
-        .w(px(16.))
-        .h(px(8.))
+        .w(px(11.))
+        .h(px(6.))
         .flex()
         .flex_col()
         .justify_between()
-        .child(div().h(px(2.)).bg(theme.bond))
-        .child(div().h(px(2.)).bg(theme.bond))
+        .child(div().h(px(1.5)).bg(theme.bond))
+        .child(div().h(px(1.5)).bg(theme.bond))
 }
 
 impl Render for TileStrip {
@@ -328,10 +328,10 @@ impl Render for TileStrip {
                 .flex_none()
                 .flex()
                 .items_center()
-                .p(px(5.))
+                .p(px(3.5))
                 .border_dashed()
                 .border_color(theme.surface2)
-                .rounded(px(12.))
+                .rounded(px(9.))
                 .bg(theme.crust)
                 .children(group)
         });
@@ -347,7 +347,7 @@ impl Render for TileStrip {
             .border_dashed()
             .border_color(theme.surface2)
             .rounded(px(metrics::TILE_RADIUS))
-            .text_size(px(11.))
+            .text_size(px(9.))
             .text_color(theme.subtle_fg)
             .cursor_pointer()
             .hover(|s| s.border_color(theme.subtle_fg))
@@ -356,8 +356,8 @@ impl Render for TileStrip {
             }))
             .child(
                 div()
-                    .text_size(px(20.))
-                    .line_height(px(20.))
+                    .text_size(px(14.))
+                    .line_height(px(14.))
                     .font(theme::fonts::display_font())
                     .child("+"),
             )
@@ -447,7 +447,7 @@ impl Render for TileStrip {
                     .id("tiles")
                     .flex()
                     .items_center()
-                    .gap(px(14.))
+                    .gap(px(10.))
                     .h_full()
                     .min_w_0()
                     .overflow_x_scroll()
