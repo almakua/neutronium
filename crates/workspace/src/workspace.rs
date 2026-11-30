@@ -1302,7 +1302,12 @@ impl Workspace {
             theme,
             cx,
         );
-        // a card: hairline border, rounded, no focus ring
+        // a card: rounded, the focused pane gets a mauve border
+        let border = if id == self.active_pane() {
+            theme.focus
+        } else {
+            theme.surface0
+        };
         div()
             .id(("pane", id.0))
             .size_full()
@@ -1311,7 +1316,7 @@ impl Workspace {
             .overflow_hidden()
             .rounded(px(metrics::PANE_RADIUS))
             .border_1()
-            .border_color(theme.surface0)
+            .border_color(border)
             .bg(theme.mantle)
             .on_mouse_down(
                 MouseButton::Left,
