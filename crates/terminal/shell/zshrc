@@ -25,16 +25,16 @@ add-zsh-hook chpwd __neutronium_osc7
 __neutronium_osc7
 
 # prompt marks (OSC 133) so Neutronium can draw command blocks, the first hook runs before
-# the user's own ones to catch the exit code, the last one wraps whatever PS1 they built
+# the user's own ones to catch the exit code, the last one replaces the prompt with bare marks
+# (the block meta line shows cwd and branch), the glyph gives the marks cells to live on
 __neutronium_precmd_first() {
   local code=$?
   printf '\e]133;D;%s\a' "$code"
   return $code
 }
 __neutronium_precmd_last() {
-  if [[ $PS1 != *$'\e]133;B'* ]]; then
-    PS1=$'%{\e]133;A\a%}'"$PS1"$'%{\e]133;B\a%}'
-  fi
+  PS1=$'%{\e]133;A\a%}\u276f %{\e]133;B\a%}'
+  RPS1=
 }
 __neutronium_preexec() {
   printf '\e]133;C\a'

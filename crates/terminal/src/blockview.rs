@@ -580,31 +580,7 @@ impl Terminal {
                     let Some(block) = row.block.map(|b| &blocks[b]) else {
                         continue;
                     };
-                    let mut x = content_x;
-                    let text = |scene: &mut Scene, x: &mut Pixels, s: String, color: Hsla| {
-                        let w = small_w(&s);
-                        scene.front.push(Deco::Text {
-                            origin: point(*x, y),
-                            text: s.into(),
-                            size: small,
-                            color,
-                            bold: false,
-                            right: false,
-                        });
-                        *x += w + px(10.);
-                    };
-                    if let Some(cwd) = &block.cwd {
-                        text(
-                            &mut scene,
-                            &mut x,
-                            short_path(cwd, home.as_deref()),
-                            mix(theme.subtle_fg, theme.fg, 0.35),
-                        );
-                    }
-                    if let Some(Some(branch)) = self.bv.branches.get(&block.id) {
-                        text(&mut scene, &mut x, branch.clone(), theme.task_success);
-                    }
-                    // right side: status word, then the duration before it
+                    // right side first: status word, then the duration before it
                     let right_edge = bounds.origin.x + bounds.size.width - px(20.);
                     let (word, color) = match (block.state, block.exit) {
                         (BlockState::Running, _) => ("running".to_string(), theme.focus),
@@ -629,18 +605,54 @@ impl Terminal {
                     if block.state == BlockState::Done
                         && let Some(ms) = block.duration_ms(now_ms)
                     {
+                        let duration = if block.editor {
+                            "instant".to_string()
+                        } else {
+                            format_duration(ms)
+                        };
+                        let w = small_w(&duration);
                         scene.front.push(Deco::Text {
                             origin: point(edge, y),
-                            text: if block.editor {
-                                "instant".to_string()
-                            } else {
-                                format_duration(ms)
-                            }
-                            .into(),
+                            text: duration.into(),
                             size: small,
                             color: theme.subtle_fg,
                             bold: false,
                             right: true,
+                        });
+                        edge -= w + px(10.);
+                    }
+                    // left side: cwd clipped from the left and branch, never under the right side
+                    let char_w = small_w("m").max(px(1.));
+                    let mut x = content_x;
+                    let branch = self.bv.branches.get(&block.id).cloned().flatten();
+                    let branch_w = branch.as_ref().map_or(px(0.), |b| small_w(b) + px(10.));
+                    if let Some(cwd) = &block.cwd {
+                        let room = edge - x - branch_w;
+                        let max = (f32::from(room) / f32::from(char_w)).floor().max(0.) as usize;
+                        let path = clip_left(&short_path(cwd, home.as_deref()), max);
+                        if !path.is_empty() {
+                            let w = small_w(&path);
+                            scene.front.push(Deco::Text {
+                                origin: point(x, y),
+                                text: path.into(),
+                                size: small,
+                                color: mix(theme.subtle_fg, theme.fg, 0.35),
+                                bold: false,
+                                right: false,
+                            });
+                            x += w + px(10.);
+                        }
+                    }
+                    if let Some(branch) = branch
+                        && x + branch_w <= edge
+                    {
+                        scene.front.push(Deco::Text {
+                            origin: point(x, y),
+                            text: branch.into(),
+                            size: small,
+                            color: theme.task_success,
+                            bold: false,
+                            right: false,
                         });
                     }
                 }
@@ -1029,6 +1041,19 @@ impl Terminal {
     }
 }
 
+// keeps the end of a path within `max` chars, with a leading ellipsis when cut
+fn clip_left(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_string();
+    }
+    if max < 2 {
+        return String::new();
+    }
+    let tail: String = text.chars().skip(count - (max - 1)).collect();
+    format!("\u{2026}{tail}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1073,5 +1098,12 @@ mod tests {
         let root = temp("c");
         assert_eq!(git_branch(&root), None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn long_paths_keep_their_end() {
+        assert_eq!(clip_left("~/dev/x", 10), "~/dev/x");
+        assert_eq!(clip_left("/a/b/c/d", 5), "\u{2026}/c/d");
+        assert_eq!(clip_left("/a/b", 1), "");
     }
 }
