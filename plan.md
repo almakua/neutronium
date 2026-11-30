@@ -75,11 +75,11 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 9 done: tests found by tree-sitter tree walk, go test -v text parsing, task links need cmd+click, all test runs share one "tests" tab, just recipes only parsed (just not installed)
 - Phase 10 done: jump labels on gs (s stays substitute), tag and argument objects text based, blockwise paste treated charwise, uppercase marks per editor, :e only existing files
 - Phase 11 done: one commit box for the active repo, `neu <dir>` from a terminal focuses or opens that folder window, LSP shared across roots only once the server is ready, removing the last root leaves a rootless window
-
 - Phase 12.1 done: fonts in `crates/theme/assets/fonts`, no rounded clipping in gpui (mantle panes bleed ~3px at the bottom corners), font size stays 13 with 1.5 line height, sidebar hidden by default
 - Phase 12.2 done: `Cargo.toml` symbol is `Cr` (rule gives no `Cg`), short stems fall back to extension letters, strip spans the window above sidebar and panes, no auto scroll to the active tile, tile menu is the shared picker
 - Phase 12.3 done: marks stored as private OSC 8 links on grid cells (`neutronium-mark:A|B:<id>`) instead of stream splitting, C and D only in a shared table, mouse reporting apps use the plain grid, `PROMPT_EOL_MARK` not stripped, focused prompt glow, bash and zsh autosuggest not verified live
 - Phase 12.4 done: no `NEUTRONIUM_BLOCK` (tether uses the request origin and the terminal running block), `nv -t` opens a tab in the editor pane, tether only for the first newly opened file, checked live: shell prompt replaced by a bare `❯` between the marks (empty marks had no cells, long prompts wrapped the input), meta line clips the cwd, focused pane card gets a mauve border (user request, overrides spec)
+- Phase 12.5 done: tiles 62×42 with 9px text, inline input replaces the prompt box (spec §4.3 dropped by user choice), p10k instant prompt leftovers cleared on the first prompt, checked live with the user's p10k config
 
 ## Phase 12.5: Adjustments after review
 
@@ -87,7 +87,6 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 2. **No prompt box**: in block view the live input is drawn inline right after the last block, like a block of its own: a track node slot (no node, or a small hollow `surface2` dot) and a line `❯ <input>` with `❯` in `focus` color when the pane is focused, `faint_fg` otherwise, plain block caret in `focus` color (keep the blink rules), no border, no glow, no shadow, no hint row. Ghost text keeps the shell colors. Pane bottom padding 12. Remove the box code and constants, keep ctrl+t / ctrl+enter behavior
 3. **powerlevel10k**: when `__p9k_instant_prompt_sourced` is set after the user's `.zshrc`, the first precmd clears the screen once (`\e[H\e[2J`) so the instant prompt leftovers do not stay above the first block; and if a theme re-sets `PS1`/`PROMPT` after our precmd (p10k async gitstatus calls `reset-prompt`), re-assert the bare mark prompt in a `zle-line-init` / `line-pre-redraw` hook before redraw so the input keeps its marks
 4. README terminal section and spec deviations line updated
-- Phase 12.5 done: tiles 62×42 with 9px text, inline input replaces the prompt box (spec §4.3 dropped by user choice), p10k instant prompt leftovers cleared on the first prompt, checked live with the user's p10k config
 
 ## Phase 12: UI redesign
 
