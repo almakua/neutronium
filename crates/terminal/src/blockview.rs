@@ -26,11 +26,13 @@ use crate::{
     terminal::Terminal,
 };
 
-const PAD_L: f32 = 18.;
-const PAD_T: f32 = 12.;
-const PAD_B: f32 = 12.;
+const PAD_L: f32 = 12.;
+const PAD_T: f32 = 8.;
+const PAD_B: f32 = 8.;
+// space between content and the right edge
+const PAD_R: f32 = 14.;
 const TRACK_W: f32 = 12.;
-const COL_GAP: f32 = 14.;
+const COL_GAP: f32 = 10.;
 const NODE: f32 = 10.;
 const MAX_PROMPT_ROWS: usize = 6;
 const PULSE: Duration = Duration::from_millis(1800);
@@ -298,7 +300,7 @@ impl Terminal {
 
     // the columns and rows the pty gets in block mode
     pub(crate) fn block_grid(&self, bounds: Bounds<Pixels>) -> (usize, usize) {
-        let content_w = bounds.size.width - px(PAD_L + TRACK_W + COL_GAP + 20.);
+        let content_w = bounds.size.width - px(PAD_L + TRACK_W + COL_GAP + PAD_R);
         let cols = ((content_w / self.cell_w) as usize).max(2);
         let rows = (((bounds.size.height - px(PAD_T + PAD_B)) / self.line_h) as usize).max(1);
         (cols, rows)
@@ -564,7 +566,7 @@ impl Terminal {
                         continue;
                     };
                     // right side first: status word, then the duration before it
-                    let right_edge = bounds.origin.x + bounds.size.width - px(20.);
+                    let right_edge = bounds.origin.x + bounds.size.width - px(PAD_R);
                     let (word, color) = match (block.state, block.exit) {
                         (BlockState::Running, _) => ("running".to_string(), theme.focus),
                         _ if block.editor => ("editor".to_string(), theme.focus),
@@ -649,7 +651,7 @@ impl Terminal {
                     let Some(card) = self.tethers.iter().find(|t| t.block == block.id) else {
                         continue;
                     };
-                    let right = bounds.origin.x + bounds.size.width - px(20.);
+                    let right = bounds.origin.x + bounds.size.width - px(PAD_R);
                     let top = y + px(3.);
                     let height = line_h * crate::blocks::CARD_ROWS as f32 - px(6.);
                     let frame = Bounds::new(point(content_x, top), size(right - content_x, height));

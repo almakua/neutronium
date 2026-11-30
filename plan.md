@@ -79,7 +79,7 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 12.2 done: `Cargo.toml` symbol is `Cr` (rule gives no `Cg`), short stems fall back to extension letters, strip spans the window above sidebar and panes, no auto scroll to the active tile, tile menu is the shared picker
 - Phase 12.3 done: marks stored as private OSC 8 links on grid cells (`neutronium-mark:A|B:<id>`) instead of stream splitting, C and D only in a shared table, mouse reporting apps use the plain grid, `PROMPT_EOL_MARK` not stripped, focused prompt glow, bash and zsh autosuggest not verified live
 - Phase 12.4 done: no `NEUTRONIUM_BLOCK` (tether uses the request origin and the terminal running block), `nv -t` opens a tab in the editor pane, tether only for the first newly opened file, checked live: shell prompt replaced by a bare `❯` between the marks (empty marks had no cells, long prompts wrapped the input), meta line clips the cwd, focused pane card gets a mauve border (user request, overrides spec)
-- Phase 12.5 done: tiles 62×42 with 9px text, inline input replaces the prompt box (spec §4.3 dropped by user choice), p10k instant prompt leftovers cleared on the first prompt, checked live with the user's p10k config
+- Phase 12.5 done: tiles 62×42 with 9px text, inline input replaces the prompt box (spec §4.3 dropped by user choice), p10k instant prompt leftovers cleared on the first prompt, checked live with the user's p10k config, p10k prompt builder replaced by the bare prompt (async redraws left its first line in blocks), terminal paddings 30% smaller
 
 ## Phase 12.5: Adjustments after review
 

@@ -54,6 +54,11 @@ if [[ -o interactive ]]; then
   add-zle-hook-widget zle-line-init __neutronium_reassert
   add-zle-hook-widget line-pre-redraw __neutronium_reassert
 fi
+# p10k redraws its multi line prompt on gitstatus updates, leaving its first line in the
+# previous block, so its prompt builder yields the bare mark prompt instead
+if (( $+functions[_p9k_set_prompt] )); then
+  _p9k_set_prompt() { __neutronium_bare_prompt }
+fi
 __neutronium_preexec() {
   printf '\e]133;C\a'
 }
