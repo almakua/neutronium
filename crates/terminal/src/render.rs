@@ -827,8 +827,9 @@ impl Render for Terminal {
         .absolute()
         .size_full();
 
-        // block view paints edge to edge, the plain grid keeps a small margin
-        let (inset_top, inset_left) = if self.bv.drawn {
+        // block view paints edge to edge, the plain grid keeps a small margin; tied to the
+        // sizing mode, not to what was drawn, so the pty size stays put while marks redraw
+        let (inset_top, inset_left) = if self.blocks_sizing() {
             (px(0.), px(0.))
         } else {
             (px(4.), px(8.))

@@ -321,6 +321,10 @@ impl Terminal {
         );
         let (tx, rx) = mpsc::unbounded();
         let shared = Arc::new(Shared::default());
+        // marks will come, so the first pty size already leaves room for the block track
+        if options.env.contains_key("NEUTRONIUM_SHELL_INTEGRATION") {
+            shared.integrated.store(true, Ordering::SeqCst);
+        }
         let proxy = Proxy::new(tx, shared.clone());
         let term_config = TermConfig {
             scrolling_history: scrollback,
@@ -549,7 +553,14 @@ impl Terminal {
     }
 
     pub(crate) fn write(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
-        let _ = self.sender.send(Msg::Input(bytes.into()));
+        let bytes = bytes.into();
+        if let Some(path) = std::env::var_os("NEUTRONIUM_PTY_LOG") {
+            use std::io::Write;
+            if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open(path) {
+                let _ = write!(log, "<<write {:?}>>", String::from_utf8_lossy(&bytes));
+            }
+        }
+        let _ = self.sender.send(Msg::Input(bytes));
     }
 
     // keyboard input: leave scrollback, drop the selection, send to the program
@@ -579,7 +590,7 @@ impl Terminal {
     // resizes the grid and the pty when the view changed size
     pub(crate) fn resize_to(&mut self, bounds: Bounds<Pixels>) {
         self.bounds = bounds;
-        let (cols, rows) = if self.blocks_active() {
+        let (cols, rows) = if self.blocks_sizing() {
             self.block_grid(bounds)
         } else {
             (

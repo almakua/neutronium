@@ -79,8 +79,11 @@ pub fn shell_spec(
                 "-i".into(),
             ];
         }
-        _ => {}
+        _ => return spec,
     }
+    // tells the terminal to size for command blocks before the first prompt arrives
+    spec.env
+        .push(("NEUTRONIUM_SHELL_INTEGRATION".into(), "1".into()));
     spec
 }
 
@@ -97,6 +100,10 @@ mod tests {
             spec.env
                 .contains(&("NEUTRONIUM_USER_ZDOTDIR".into(), "/home/me".into()))
         );
+        assert!(
+            spec.env
+                .contains(&("NEUTRONIUM_SHELL_INTEGRATION".into(), "1".into()))
+        );
     }
 
     #[test]
@@ -112,7 +119,10 @@ mod tests {
     fn bash_uses_an_rcfile() {
         let spec = shell_spec("/usr/local/bin/bash", Some(Path::new("/s")), None, "/h");
         assert_eq!(spec.args, ["--rcfile", "/s/bash/rc.bash", "-i"]);
-        assert!(spec.env.is_empty());
+        assert_eq!(
+            spec.env,
+            [("NEUTRONIUM_SHELL_INTEGRATION".to_string(), "1".to_string())]
+        );
     }
 
     #[test]

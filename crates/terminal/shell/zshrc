@@ -1,5 +1,7 @@
 # neutronium shell integration, runs the user's own file first
 if [[ -n "$NEUTRONIUM_USER_ZDOTDIR" ]]; then
+  # macOS /etc/zshrc put the history under our wrapper dir, move it back to the user's
+  [[ $HISTFILE == $ZDOTDIR/* ]] && HISTFILE=$NEUTRONIUM_USER_ZDOTDIR/.zsh_history
   ZDOTDIR=$NEUTRONIUM_USER_ZDOTDIR
   [[ -f $ZDOTDIR/.zshrc ]] && source "$ZDOTDIR/.zshrc"
   # from here on zsh reads the user's own .zlogin and friends

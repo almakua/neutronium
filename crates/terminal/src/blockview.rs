@@ -212,12 +212,17 @@ impl Terminal {
     // block view is on: a shell with the integration, no full screen program, no mouse
     // reporting and at least one block to show
     pub(crate) fn blocks_active(&self) -> bool {
+        self.blocks_sizing() && self.bv.cache.as_ref().is_some_and(|c| !c.blocks.is_empty())
+    }
+
+    // the pty size follows the block layout whenever blocks can be drawn, never the grid
+    // content, else a prompt redraw that briefly wipes the marks would resize in a loop
+    pub(crate) fn blocks_sizing(&self) -> bool {
         self.task_spec().is_none()
             && self.shared.integrated.load(Ordering::SeqCst)
             && !self
                 .mode()
                 .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
-            && self.bv.cache.as_ref().is_some_and(|c| !c.blocks.is_empty())
     }
 
     // looks at the grid again when something changed since the last time
@@ -1030,5 +1035,67 @@ mod tests {
         assert_eq!(clip_left("~/dev/x", 10), "~/dev/x");
         assert_eq!(clip_left("/a/b/c/d", 5), "\u{2026}/c/d");
         assert_eq!(clip_left("/a/b", 1), "");
+    }
+}
+
+#[cfg(test)]
+mod replay {
+    use super::*;
+    use crate::blocks::{MarkInfo, MarkKind};
+    use crate::osc::{Event, OscFilter};
+    use alacritty_terminal::{
+        event::VoidListener,
+        term::{Config as TermConfig, test::TermSize},
+        vte::ansi::Processor,
+    };
+
+    // feeds a recorded pty stream through the filter and the parser, prints the block layout
+    #[test]
+    #[ignore]
+    fn replay_recording() {
+        let Ok(path) = std::env::var("REPLAY") else { return };
+        let data = std::fs::read(path).unwrap();
+        let mut term = Term::new(TermConfig::default(), &TermSize::new(69, 28), VoidListener);
+        let mut parser: Processor = Processor::new();
+        let mut filter = OscFilter::default();
+        let mut info: std::collections::HashMap<u32, MarkInfo> = Default::default();
+        for chunk in data.chunks(97) {
+            let mut out = Vec::new();
+            for ev in filter.feed(chunk, &mut out) {
+                match ev {
+                    Event::Mark(MarkKind::Command, id) => {
+                        info.entry(id).or_default().started_ms = Some(1)
+                    }
+                    Event::End { id, exit } => {
+                        let e = info.entry(id).or_default();
+                        e.ended_ms = Some(2);
+                        e.exit = exit;
+                    }
+                    _ => {}
+                }
+            }
+            parser.advance(&mut term, &out);
+        }
+        let (top, bottom) = (term.topmost_line().0, term.bottommost_line().0);
+        let mut extents = Extents::default();
+        for line in top..=bottom {
+            let row = &term.grid()[Line(line)];
+            let mut text = String::new();
+            for c in 0..term.columns() {
+                text.push(row[Column(c)].c);
+                if let Some(link) = row[Column(c)].hyperlink()
+                    && let Some((kind, id)) = parse_link(link.uri())
+                {
+                    extents.add(kind, id, line, c);
+                }
+            }
+            if !text.trim().is_empty() {
+                println!("{line:4} |{}", text.trim_end());
+            }
+        }
+        let blocks = build_blocks(&extents, |id| info.get(&id).cloned());
+        for b in &blocks {
+            println!("block {} start {} input {:?} end {:?} {:?}", b.id, b.start, b.input, b.input_end, b.state);
+        }
     }
 }

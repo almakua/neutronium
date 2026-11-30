@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     fs::File,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -152,6 +152,8 @@ pub struct ScanReader {
     pending: Vec<u8>,
     pending_at: usize,
     scratch: Vec<u8>,
+    // raw pty bytes appended here when `NEUTRONIUM_PTY_LOG` is set, for debugging
+    log: Option<File>,
 }
 
 impl Read for ScanReader {
@@ -166,6 +168,9 @@ impl Read for ScanReader {
         // marks grow when rewritten, leave room for that
         let room = (buf.len() / 8).max(1);
         let read = self.file.read(&mut buf[..room])?;
+        if let Some(log) = &mut self.log {
+            let _ = log.write_all(&buf[..read]);
+        }
         if read == 0 || (self.filter.idle() && !buf[..read].contains(&0x1b)) {
             return Ok(read);
         }
@@ -201,6 +206,13 @@ impl ScanPty {
             pending: Vec::new(),
             pending_at: 0,
             scratch: Vec::new(),
+            log: std::env::var_os("NEUTRONIUM_PTY_LOG").and_then(|path| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .ok()
+            }),
         };
         Ok(Self { pty, reader })
     }
@@ -249,6 +261,9 @@ impl EventedPty for ScanPty {
 
 impl OnResize for ScanPty {
     fn on_resize(&mut self, size: WindowSize) {
+        if let Some(log) = &mut self.reader.log {
+            let _ = write!(log, "<<resize {}x{}>>", size.num_cols, size.num_lines);
+        }
         self.pty.on_resize(size)
     }
 }
