@@ -54,6 +54,7 @@ Core model: a window holds one **split tree** of **panes**; each pane has its ow
 10. **Vim mode**: optional modal editing (normal, insert, visual, operators and motions, text objects, registers, macros, ex commands) integrated with multi cursor, search and LSP
 11. **Multi window and multi root**: full multi window management, several folders per window, saved workspace files
 12. **UI redesign**: terminal centric look from `mockup/` (element tiles, command blocks on a particle track, pink prompt box, `nv` tether), bundled fonts
+12.6 **License and release CI**: GPL-3.0, GitHub Actions release on `v*` tags with the DMG attached
 13. **Debugger (DAP)**: breakpoints, launch and attach, stepping, variables, call stack, watches, debug console, `.neutronium/debug.toml`
 
 Every phase ends with `cargo build` and `cargo clippy` without warnings, plus unit tests for the non UI logic
@@ -80,6 +81,27 @@ Every phase ends with `cargo build` and `cargo clippy` without warnings, plus un
 - Phase 12.3 done: marks stored as private OSC 8 links on grid cells (`neutronium-mark:A|B:<id>`) instead of stream splitting, C and D only in a shared table, mouse reporting apps use the plain grid, `PROMPT_EOL_MARK` not stripped, focused prompt glow, bash and zsh autosuggest not verified live
 - Phase 12.4 done: no `NEUTRONIUM_BLOCK` (tether uses the request origin and the terminal running block), `nv -t` opens a tab in the editor pane, tether only for the first newly opened file, checked live: shell prompt replaced by a bare `❯` between the marks (empty marks had no cells, long prompts wrapped the input), meta line clips the cwd, focused pane card gets a mauve border (user request, overrides spec)
 - Phase 12.5 done: tiles 62×42 with 9px text, inline input replaces the prompt box (spec §4.3 dropped by user choice), p10k instant prompt leftovers cleared on the first prompt, checked live with the user's p10k config, p10k prompt builder replaced by the bare prompt (async redraws left its first line in blocks), terminal paddings 30% smaller
+- Phase 12.6 done: GPL-3.0-or-later on every crate, release workflow on `v*` tags (macos-15 arm64, tag must match the workspace version), DMG unsigned beyond ad hoc, not yet run on GitHub
+
+## Phase 12.6: License and release CI
+
+Repo `github.com/almakua/neutronium` is public, so hosted macOS runners are free. Apple Silicon only, no notarization (ad hoc signature as today)
+
+1. **License**: `LICENSE` with the full GPL-3.0 text (fetch the official text from https://www.gnu.org/licenses/gpl-3.0.txt, do not retype it); `license = "GPL-3.0-or-later"` in `[workspace.package]` and `license.workspace = true` in every `crates/*/Cargo.toml`
+2. **Workflow** `.github/workflows/release.yml`, only on push of tags `v*`:
+   - `runs-on: macos-15` (arm64), `permissions: contents: write`
+   - checkout, `dtolnay/rust-toolchain@stable`, `Swatinem/rust-cache@v2`
+   - fail if the tag without `v` differs from the workspace version in `Cargo.toml`
+   - run `./scripts/make-app.sh`, rename the DMG to `Neutronium-<version>-arm64.dmg`
+   - create the release with `gh release create "$GITHUB_REF_NAME" <dmg> --title "Neutronium <version>" --generate-notes` (`GH_TOKEN: ${{ github.token }}`)
+3. `scripts/make-app.sh` must keep working locally unchanged; touch it only if CI needs it (e.g. missing `source ~/.cargo/env` is already handled)
+4. **README**: new `## Install` section after the intro: download the DMG from Releases, drag to Applications, first launch is blocked by Gatekeeper because the app is only ad hoc signed, so right click > Open or `xattr -d com.apple.quarantine /Applications/Neutronium.app`; `## Releasing` (bump `version` in `Cargo.toml`, commit, `git tag vX.Y.Z && git push origin vX.Y.Z`); `## License` at the end: GPL-3.0-or-later, see `LICENSE`
+
+### Acceptance
+
+- `cargo build --workspace` and clippy clean, `cargo metadata` shows the license on every crate
+- workflow YAML valid (`ruby -ryaml -e 'YAML.load_file(...)'` or similar), version check step tested locally as a shell snippet
+- no push, no tag, no remote change by the subagent
 
 ## Phase 12.5: Adjustments after review
 

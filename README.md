@@ -2,6 +2,10 @@
 
 Fast, resource efficient IDE written in Rust, macOS only. See `plan.md` for the roadmap
 
+## Install
+
+Download `Neutronium-<version>-arm64.dmg` from the Releases page and drag Neutronium to Applications. The app is only ad hoc signed, so the first launch is blocked by Gatekeeper: right click the app and choose Open, or run `xattr -d com.apple.quarantine /Applications/Neutronium.app`
+
 ## Build and run
 
 Needs the Rust stable toolchain (`rustup`) and the Xcode Command Line Tools. Shaders are compiled at runtime, so full Xcode is not required
@@ -368,3 +372,11 @@ The bundled `Symbols Nerd Font Mono` from [Nerd Fonts](https://github.com/ryanoa
 cargo clippy --workspace --all-targets
 cargo test --workspace
 ```
+
+## Releasing
+
+Bump `version` in `Cargo.toml`, commit, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow builds the DMG and publishes it
+
+## License
+
+GPL-3.0-or-later, see `LICENSE`
